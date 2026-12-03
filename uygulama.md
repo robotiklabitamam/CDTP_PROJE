@@ -194,16 +194,17 @@ Bütün zaman damgaları telefonun **monotonik** saatinden alınır (`Stopwatch`
 ### 6.1 Yaklaşım: ArUco marker ile poz izleme
 
 - **Neden ArUco:** Şartname görüntü işleme yöntemini ekibe bırakıyor. ArUco hem **konum** hem **yön (yaw)** verdiği ve bilinen boyutu sayesinde **metre cinsinden mesafe** hesaplanabildiği için seçildi.
-- **Robot marker'ı:** Robotun üst yüzeyinde, yere paralel duran bir marker. Önerilen ayar: `DICT_4X4_50`, ID `0`, kenar boyu **8 cm**.
-- **Yük marker'ı:** İlaç kutusunun üstünde ikinci bir marker (ID `1`, 4–5 cm). Kutunun düşüp düşmediği bu marker ile tespit edilir (bkz. 7. bölüm).
+- **Robot marker'ı:** Robotun üst yüzeyinde, yere paralel duran bir marker. Ayar: `DICT_4X4_50`, ID `0`, kenar boyu **5 cm**. Marker'ın üst kenarı robotun önüne bakar.
+- **Yük marker'ı:** İlaç kutusunun üstünde ikinci bir marker (ID `1`, 5 cm).
+- **Şarj istasyonu marker'ı:** ID `2`, 5 cm. Sabit durduğu için zemin düzlemi / z ekseni (derinlik) hatası için çapa olarak kullanılacak (henüz bağlanmadı). Kutunun düşüp düşmediği bu marker ile tespit edilir (bkz. 7. bölüm).
 - **Telefon konumu:** Tripod üzerinde, yerden yaklaşık 1–1,5 m yükseklikte, test alanına 30–45° aşağı bakacak şekilde. Bu açı üst yüzeydeki marker'ı dönüşler sırasında da görünür tutar. **[ŞARTNAME]** Telefon test boyunca sabit kalır.
-- **Kütüphane:** `opencv_dart` (ArUco modülü dahil). Desteklenen platformları ve aruco API'sini **önce doğrula** (bkz. 10. bölüm, adım 2).
-  - **Plan B:** OpenCV iOS'ta sorun çıkarırsa, iki renkli marker + HSV eşikleme ile kendi tespitini yaz. Tek renk konumu, iki renk arasındaki vektör yönü verir; mesafe ölçeği kalibrasyondan gelir.
+- **Kütüphane:** Native bağımlılık riskini (iOS CI derlemesi, uygulama boyutu) önlemek için `opencv_dart` yerine **saf Dart** ArUco tespiti yazıldı (`lib/vision/aruco_detector.dart`). Köşe doğruluğu OpenCV 4.6 ile karşılaştırıldı (sentetik görüntülerde ort. ~1,4 px; OpenCV ~1,4 px).
 
 ### 6.2 Kalibrasyon (her kurulumda bir kez)
 
 - **Odak uzaklığı (`fx`):** Robot marker'ı telefondan **bilinen bir mesafeye** (örneğin 1,00 m) konur, uygulama `fx = s_px · Z / S` formülüyle hesaplar (`s_px`: marker'ın görüntüdeki kenar uzunluğu, `Z`: mesafe, `S`: gerçek kenar boyu). Hesaplanan `cx, cy` görüntü merkezi kabul edilir.
-- **Zemin düzlemi:** Robot başlangıç noktasındayken marker pozu "sıfır" olarak alınır. Mesafe, sonraki pozların bu noktaya göre zemin düzlemindeki yer değiştirmesidir.
+- **Zemin düzlemi:** 5 cm'lik marker'ın tek karedeki eğim kestirimi çok gürültülü olduğu (±30°) için düzlem son ~90 karenin birlikte çözümüyle bulunur (köşeler doğru düzleme indirilince 5 cm'lik kare vermeli). Robotun x, y ve yön açısı bu düzlemde ölçülür. Telefon yerinden oynarsa Debug'daki **Sıfırla** ile yeniden kestirilir.
+- **Karar hızı:** Robot ve eldiven 1 Hz komut aldığı için hareket kararı da **1 Hz**'de verilir: ~1 s önceki ve son 0,4 s'lik pencerelerin medyan pozları karşılaştırılır.
 - **Saklama:** Kalibrasyon değerleri uygulamada saklanır ve her test raporuna kopyalanır.
 
 ### 6.3 İşleme hattı

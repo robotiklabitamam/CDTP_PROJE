@@ -1,15 +1,20 @@
-import 'dart:async';
-import 'dart:math';
+import 'dart:math' as math;
 
 import 'package:camera/camera.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../demo/demo_telemetry.dart';
+import '../../vision/aruco_detector.dart';
+import '../../vision/calibration_store.dart';
+import '../../vision/motion_analyzer.dart';
+import '../../vision/vision_config.dart';
+import '../../vision/vision_pipeline.dart';
 import '../theme.dart';
 import '../widgets/status_bar.dart' show formatSigned;
 
-/// 4. sekme (geçici): telefon kamerasını açar ve rastgele/sahte değerler gösterir.
+/// 4. sekme (geçici): telefon kamerasını açar, ArUco marker'larını (DICT_4X4_50,
+/// 5 cm) tespit eder ve robotun (ID 0) hareketini 1 Hz'de sınıflandırır.
 ///
 /// Kamera yalnızca bu sekme görünürken açık tutulur; sekmeden çıkınca ya da
 /// uygulama arka plana geçince kapatılır.
@@ -33,14 +38,16 @@ class _DebugPageState extends State<DebugPage> with WidgetsBindingObserver {
   /// Her açma/kapama isteğinde artar; geç biten eski açma işlemlerini ayıklar.
   int _generation = 0;
 
-  final _rng = Random();
-  Timer? _ticker;
-  _VisionSample _sample = _VisionSample.empty;
+  final VisionPipeline _vision = VisionPipeline();
+
+  /// Kare akışı başlatılamadıysa nedeni (kamera yine de gösterilir).
+  String? _streamError;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _vision.loadCalibration();
     if (widget.active) _activate();
   }
 
@@ -65,23 +72,19 @@ class _DebugPageState extends State<DebugPage> with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    _ticker?.cancel();
     _generation++;
     _controller?.dispose();
+    _vision.dispose();
     super.dispose();
   }
 
   void _activate() {
-    _ticker?.cancel();
-    _ticker = Timer.periodic(const Duration(milliseconds: 250), (_) {
-      setState(() => _sample = _VisionSample.random(_rng));
-    });
+    _vision.start();
     _openCamera();
   }
 
   void _deactivate() {
-    _ticker?.cancel();
-    _ticker = null;
+    _vision.stop();
     _closeCamera();
   }
 
@@ -106,8 +109,9 @@ class _DebugPageState extends State<DebugPage> with WidgetsBindingObserver {
       } else {
         controller = CameraController(
           _cameras[_cameraIndex],
-          ResolutionPreset.high,
+          ResolutionPreset.high, // 1280x720: 5 cm marker ~1 m'de ~50 px
           enableAudio: false,
+          imageFormatGroup: ImageFormatGroup.yuv420, // ilk düzlem = gri (Y)
         );
         await controller.initialize();
       }
@@ -131,9 +135,22 @@ class _DebugPageState extends State<DebugPage> with WidgetsBindingObserver {
       await controller?.dispose();
       controller = null;
     }
+    String? streamError;
+    if (controller != null) {
+      try {
+        await controller.startImageStream(_vision.onCameraImage);
+      } catch (e) {
+        streamError = 'Kare akışı başlatılamadı: $e';
+      }
+      if (!mounted || gen != _generation) {
+        await controller.dispose();
+        return;
+      }
+    }
     setState(() {
       _controller = controller;
       _error = error;
+      _streamError = streamError;
       _opening = false;
     });
   }
@@ -152,12 +169,16 @@ class _DebugPageState extends State<DebugPage> with WidgetsBindingObserver {
     } else {
       _controller = null;
     }
+    try {
+      if (c.value.isStreamingImages) await c.stopImageStream();
+    } catch (_) {}
     await c.dispose();
   }
 
   void _switchCamera() {
     if (_cameras.length < 2) return;
     _cameraIndex = (_cameraIndex + 1) % _cameras.length;
+    _vision.tracker.reset(); // farklı kamera, farklı geometri
     _openCamera();
   }
 
@@ -188,6 +209,8 @@ class _DebugPageState extends State<DebugPage> with WidgetsBindingObserver {
           ],
         ),
         const SizedBox(height: 16),
+        ListenableBuilder(listenable: _vision, builder: (context, _) => _buildVision()),
+        const SizedBox(height: 12),
         ListenableBuilder(
           listenable: widget.telemetry,
           builder: (context, _) {
@@ -205,22 +228,6 @@ class _DebugPageState extends State<DebugPage> with WidgetsBindingObserver {
               ],
             );
           },
-        ),
-        const SizedBox(height: 12),
-        _ValueSection(
-          title: 'Görüntü işleme (rastgele değerler)',
-          icon: Icons.center_focus_strong_rounded,
-          values: [
-            ('Hareket', _sample.motion),
-            ('Yön', _sample.direction),
-            ('Robot marker', _sample.markerVisible ? 'Görünüyor' : 'Yok'),
-            ('Kutu marker', _sample.boxVisible ? 'Görünüyor' : 'Yok'),
-            ('x', '${_sample.x.toStringAsFixed(2)} m'),
-            ('y', '${_sample.y.toStringAsFixed(2)} m'),
-            ('Yaw', '${formatSigned(_sample.yaw)}°'),
-            ('Mesafe', '${_sample.distance.toStringAsFixed(2)} m'),
-            ('İşleme hızı', '${_sample.fps.toStringAsFixed(1)} Hz'),
-          ],
         ),
       ],
     );
@@ -241,7 +248,24 @@ class _DebugPageState extends State<DebugPage> with WidgetsBindingObserver {
             child: SizedBox(
               width: portrait ? 100 : 100 * ar,
               height: portrait ? 100 * ar : 100,
-              child: CameraPreview(c),
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  CameraPreview(c),
+                  ListenableBuilder(
+                    listenable: _vision,
+                    builder: (context, _) => CustomPaint(
+                      painter: _MarkerOverlayPainter(
+                        markers: _vision.markers,
+                        imageWidth: _vision.imageWidth,
+                        imageHeight: _vision.imageHeight,
+                        quarterTurns: _quarterTurns(c),
+                        mirror: c.description.lensDirection == CameraLensDirection.front,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
           const _Reticle(),
@@ -257,9 +281,12 @@ class _DebugPageState extends State<DebugPage> with WidgetsBindingObserver {
           Positioned(
             right: 10,
             top: 10,
-            child: _Badge(
-              icon: Icons.speed_rounded,
-              text: '${_sample.fps.toStringAsFixed(1)} Hz',
+            child: ListenableBuilder(
+              listenable: _vision,
+              builder: (context, _) => _Badge(
+                icon: Icons.speed_rounded,
+                text: '${_vision.processHz.toStringAsFixed(1)} Hz',
+              ),
             ),
           ),
         ],
@@ -281,62 +308,80 @@ class _DebugPageState extends State<DebugPage> with WidgetsBindingObserver {
     );
   }
 
+  /// Ham kare (sensör yönünde) ile ekrandaki önizleme arasındaki dönüş.
+  static int _quarterTurns(CameraController c) {
+    final device = switch (c.value.deviceOrientation) {
+      DeviceOrientation.portraitUp => 0,
+      DeviceOrientation.landscapeLeft => 90,
+      DeviceOrientation.portraitDown => 180,
+      DeviceOrientation.landscapeRight => 270,
+    };
+    final sensor = c.description.sensorOrientation;
+    final deg = c.description.lensDirection == CameraLensDirection.front
+        ? (sensor + device) % 360
+        : (sensor - device + 360) % 360;
+    return deg ~/ 90;
+  }
+
+  Widget _buildVision() {
+    final v = _vision;
+    final d = v.decision;
+    final cal = v.calibration;
+    final robot = v.tracker.robotMarker;
+    final ground = v.tracker.robotGround;
+    final dist = v.tracker.robotPose?.distance;
+    final planeReady = v.tracker.plane.plane != null;
+
+    String cm(double m) => '${formatSigned(m * 100, digits: 1)} cm';
+
+    return Column(
+      children: [
+        _CalibrationCard(
+          calibration: cal,
+          onCalibrate: _showCalibrationDialog,
+          streamError: _streamError,
+        ),
+        const SizedBox(height: 12),
+        _MotionCard(
+          decision: d,
+          robotVisible: v.isVisible(VisionConfig.robotId),
+          planeReady: planeReady,
+          planeSamples: v.tracker.plane.sampleCount,
+          history: v.history.toList(),
+          onReset: () => v.tracker.reset(),
+        ),
+        const SizedBox(height: 12),
+        _ValueSection(
+          title: 'ArUco (DICT_4X4_50, 5 cm)',
+          icon: Icons.qr_code_2_rounded,
+          values: [
+            for (final id in const [VisionConfig.robotId, VisionConfig.boxId, VisionConfig.chargerId])
+              ('ID $id · ${VisionConfig.markerName(id)}', v.isVisible(id) ? 'Görünüyor' : 'Yok'),
+            ('Kenar (ID 0)', robot == null ? '—' : '${robot.meanSidePx.toStringAsFixed(1)} px'),
+            ('Mesafe (ID 0)', dist == null ? '—' : '${(dist * 100).toStringAsFixed(0)} cm'),
+            ('Zemin x', ground == null ? '—' : cm(ground.x)),
+            ('Zemin y', ground == null ? '—' : cm(ground.y)),
+            ('Yön açısı', ground == null ? '—' : '${formatSigned(ground.yaw * 180 / math.pi)}°'),
+            ('İşleme', '${v.processHz.toStringAsFixed(1)} Hz · ${v.processMs.toStringAsFixed(0)} ms'),
+            ('Görüntü', v.imageWidth == 0 ? '—' : '${v.imageWidth}×${v.imageHeight}'),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Future<void> _showCalibrationDialog() async {
+    await showDialog<void>(
+      context: context,
+      builder: (context) => _CalibrationDialog(vision: _vision),
+    );
+  }
+
   static String _lensName(CameraLensDirection d) => switch (d) {
         CameraLensDirection.back => 'Arka',
         CameraLensDirection.front => 'Ön',
         CameraLensDirection.external => 'Harici',
       };
-}
-
-class _VisionSample {
-  const _VisionSample({
-    required this.motion,
-    required this.direction,
-    required this.markerVisible,
-    required this.boxVisible,
-    required this.x,
-    required this.y,
-    required this.yaw,
-    required this.distance,
-    required this.fps,
-  });
-
-  static const empty = _VisionSample(
-    motion: '—',
-    direction: '—',
-    markerVisible: false,
-    boxVisible: false,
-    x: 0,
-    y: 0,
-    yaw: 0,
-    distance: 0,
-    fps: 0,
-  );
-
-  static const _motions = ['Hareket ediyor', 'Dönüyor', 'Statik denge', 'Toparlanma'];
-  static const _directions = ['İleri', 'Geri', 'Sağ', 'Sol'];
-
-  factory _VisionSample.random(Random r) => _VisionSample(
-        motion: _motions[r.nextInt(_motions.length)],
-        direction: _directions[r.nextInt(_directions.length)],
-        markerVisible: r.nextDouble() < 0.85,
-        boxVisible: r.nextDouble() < 0.8,
-        x: (r.nextDouble() - 0.5) * 2,
-        y: r.nextDouble() * 1.5,
-        yaw: (r.nextDouble() - 0.5) * 360,
-        distance: r.nextDouble() * 1.4,
-        fps: 10 + r.nextDouble() * 5,
-      );
-
-  final String motion;
-  final String direction;
-  final bool markerVisible;
-  final bool boxVisible;
-  final double x;
-  final double y;
-  final double yaw;
-  final double distance;
-  final double fps;
 }
 
 class _ValueSection extends StatelessWidget {
@@ -513,6 +558,381 @@ class _Reticle extends StatelessWidget {
             borderRadius: BorderRadius.circular(12),
           ),
           child: const Center(child: Icon(Icons.add, color: YtuColors.gold, size: 22)),
+        ),
+      ),
+    );
+  }
+}
+
+/// Tespit edilen marker'ları önizlemenin üzerine çizer.
+class _MarkerOverlayPainter extends CustomPainter {
+  _MarkerOverlayPainter({
+    required this.markers,
+    required this.imageWidth,
+    required this.imageHeight,
+    required this.quarterTurns,
+    required this.mirror,
+  });
+
+  final List<DetectedMarker> markers;
+  final int imageWidth;
+  final int imageHeight;
+  final int quarterTurns;
+  final bool mirror;
+
+  static Color colorFor(int id) => switch (id) {
+        VisionConfig.robotId => YtuColors.gold,
+        VisionConfig.boxId => const Color(0xFF4CAF50),
+        VisionConfig.chargerId => const Color(0xFF42A5F5),
+        _ => Colors.white70,
+      };
+
+  /// Ham kare koordinatını önizleme kutusuna taşır.
+  Offset _map(double u, double v, Size size) {
+    final w = imageWidth.toDouble(), h = imageHeight.toDouble();
+    var (x, y) = switch (quarterTurns % 4) {
+      1 => ((h - v) / h, u / w),
+      2 => ((w - u) / w, (h - v) / h),
+      3 => (v / h, (w - u) / w),
+      _ => (u / w, v / h),
+    };
+    if (mirror) x = 1 - x;
+    return Offset(x * size.width, y * size.height);
+  }
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (imageWidth == 0 || markers.isEmpty) return;
+    final stroke = size.shortestSide / 150;
+    for (final m in markers) {
+      final color = colorFor(m.id);
+      final pts = [for (final c in m.corners) _map(c.x, c.y, size)];
+      final path = Path()..addPolygon(pts, true);
+      canvas.drawPath(
+        path,
+        Paint()
+          ..color = color
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = stroke,
+      );
+      // Sol üst köşe (marker'ın / robotun ön-sol köşesi) ve ileri yönü.
+      canvas.drawCircle(pts[0], stroke * 1.8, Paint()..color = Colors.redAccent);
+      final front = (pts[0] + pts[1]) / 2;
+      final center = (pts[0] + pts[1] + pts[2] + pts[3]) / 4;
+      canvas.drawLine(
+        center,
+        front,
+        Paint()
+          ..color = color
+          ..strokeWidth = stroke,
+      );
+      final tp = TextPainter(
+        text: TextSpan(
+          text: '${m.id}',
+          style: TextStyle(color: color, fontSize: size.shortestSide / 14, fontWeight: FontWeight.w800),
+        ),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      tp.paint(canvas, center - Offset(tp.width / 2, tp.height / 2));
+    }
+  }
+
+  @override
+  bool shouldRepaint(_MarkerOverlayPainter old) =>
+      old.markers != markers || old.quarterTurns != quarterTurns || old.mirror != mirror;
+}
+
+class _CalibrationCard extends StatelessWidget {
+  const _CalibrationCard({required this.calibration, required this.onCalibrate, this.streamError});
+
+  final CameraCalibration? calibration;
+  final VoidCallback onCalibrate;
+  final String? streamError;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = calibration;
+    final text = c == null
+        ? 'Kalibre edilmedi — mesafeler kaba tahmin.'
+        : 'fx = ${c.fxPx.toStringAsFixed(0)} px  ·  ${c.distanceCm.toStringAsFixed(0)} cm\'de, '
+            'kenar ${c.sidePx.toStringAsFixed(1)} px';
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Icon(
+                  c == null ? Icons.straighten_rounded : Icons.verified_rounded,
+                  size: 18,
+                  color: c == null ? YtuColors.warning : YtuColors.ok,
+                ),
+                const SizedBox(width: 8),
+                const Expanded(
+                  child: Text(
+                    'Kamera kalibrasyonu',
+                    style: TextStyle(fontWeight: FontWeight.w700, color: YtuColors.navy),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Text(text, style: const TextStyle(fontSize: 13, color: YtuColors.textMuted)),
+            if (streamError != null) ...[
+              const SizedBox(height: 6),
+              Text(streamError!, style: const TextStyle(fontSize: 12, color: YtuColors.danger)),
+            ],
+            const SizedBox(height: 10),
+            FilledButton.icon(
+              onPressed: onCalibrate,
+              icon: const Icon(Icons.tune_rounded),
+              label: const Text('Kalibre Et'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _CalibrationDialog extends StatefulWidget {
+  const _CalibrationDialog({required this.vision});
+
+  final VisionPipeline vision;
+
+  @override
+  State<_CalibrationDialog> createState() => _CalibrationDialogState();
+}
+
+class _CalibrationDialogState extends State<_CalibrationDialog> {
+  late final TextEditingController _cm = TextEditingController(
+    text: widget.vision.calibration?.distanceCm.toStringAsFixed(0) ?? '50',
+  );
+  String? _error;
+  bool _busy = false;
+
+  @override
+  void dispose() {
+    _cm.dispose();
+    super.dispose();
+  }
+
+  Future<void> _apply() async {
+    final value = double.tryParse(_cm.text.replaceAll(',', '.').trim());
+    if (value == null) {
+      setState(() => _error = 'Geçerli bir sayı girin.');
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    final err = await widget.vision.calibrate(value);
+    if (!mounted) return;
+    if (err == null) {
+      Navigator.of(context).pop();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Kalibrasyon uygulandı (${value.toStringAsFixed(0)} cm).')),
+      );
+    } else {
+      setState(() {
+        _busy = false;
+        _error = err;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Kalibre Et'),
+      content: ListenableBuilder(
+        listenable: widget.vision,
+        builder: (context, _) {
+          final side = widget.vision.recentRobotSidePx;
+          final dist = widget.vision.frontalDistanceM();
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'ID 0 marker\'ını (5 cm) kameraya dik tutup objektiften aşağıdaki '
+                'mesafeye koyun, sonra Uygula\'ya basın.',
+                style: TextStyle(fontSize: 13, height: 1.35),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: _cm,
+                autofocus: true,
+                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                decoration: const InputDecoration(
+                  labelText: 'Mesafe',
+                  suffixText: 'cm',
+                  border: OutlineInputBorder(),
+                ),
+                onSubmitted: (_) => _apply(),
+              ),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Icon(
+                    side == null ? Icons.visibility_off_rounded : Icons.visibility_rounded,
+                    size: 16,
+                    color: side == null ? YtuColors.danger : YtuColors.ok,
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      side == null
+                          ? 'ID 0 görünmüyor'
+                          : 'ID 0: kenar ${side.toStringAsFixed(1)} px · şu anki tahmin '
+                              '${(dist! * 100).toStringAsFixed(0)} cm',
+                      style: const TextStyle(fontSize: 12, fontFeatures: tabularFigures),
+                    ),
+                  ),
+                ],
+              ),
+              if (_error != null) ...[
+                const SizedBox(height: 8),
+                Text(_error!, style: const TextStyle(color: YtuColors.danger, fontSize: 12)),
+              ],
+            ],
+          );
+        },
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Vazgeç')),
+        FilledButton(onPressed: _busy ? null : _apply, child: const Text('Uygula')),
+      ],
+    );
+  }
+}
+
+/// 1 Hz hareket kararı: büyük durum etiketi, ayrıntılar ve son kararlar.
+class _MotionCard extends StatelessWidget {
+  const _MotionCard({
+    required this.decision,
+    required this.robotVisible,
+    required this.planeReady,
+    required this.planeSamples,
+    required this.history,
+    required this.onReset,
+  });
+
+  final MotionDecision decision;
+  final bool robotVisible;
+  final bool planeReady;
+  final int planeSamples;
+  final List<MotionDecision> history;
+  final VoidCallback onReset;
+
+  static IconData iconFor(MotionDecision d) => switch ((d.state, d.direction)) {
+        (MotionState.moving, MotionDirection.forward) => Icons.arrow_upward_rounded,
+        (MotionState.moving, MotionDirection.backward) => Icons.arrow_downward_rounded,
+        (MotionState.turning, MotionDirection.left) => Icons.rotate_left_rounded,
+        (MotionState.turning, MotionDirection.right) => Icons.rotate_right_rounded,
+        (MotionState.balancing, _) => Icons.balance_rounded,
+        _ => Icons.help_outline_rounded,
+      };
+
+  static String labelFor(MotionDecision d) =>
+      d.direction == MotionDirection.none ? d.state.label : '${d.state.label} · ${d.direction.label}';
+
+  @override
+  Widget build(BuildContext context) {
+    final d = decision;
+    final known = d.state != MotionState.unknown;
+    final String hint;
+    if (!robotVisible) {
+      hint = 'ID 0 (robot) görünmüyor.';
+    } else if (!planeReady) {
+      hint = 'Zemin düzlemi kestiriliyor… ($planeSamples kare)';
+    } else {
+      hint = 'Son 1 s: ileri ${formatSigned(d.forwardM * 100, digits: 1)} cm, '
+          'yan ${formatSigned(d.lateralM * 100, digits: 1)} cm, '
+          'dönüş ${formatSigned(d.yawDeg)}°';
+    }
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                const Icon(Icons.directions_run_rounded, size: 18, color: YtuColors.gold),
+                const SizedBox(width: 8),
+                const Expanded(
+                  child: Text(
+                    'Hareket (ID 0, 1 Hz)',
+                    style: TextStyle(fontWeight: FontWeight.w700, color: YtuColors.navy),
+                  ),
+                ),
+                TextButton.icon(
+                  onPressed: onReset,
+                  icon: const Icon(Icons.restart_alt_rounded, size: 18),
+                  label: const Text('Sıfırla'),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Row(
+              children: [
+                Icon(iconFor(d), size: 40, color: known ? YtuColors.navy : YtuColors.stale),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    labelFor(d),
+                    style: TextStyle(
+                      fontSize: 22,
+                      fontWeight: FontWeight.w800,
+                      color: known ? YtuColors.navy : YtuColors.stale,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Text(hint, style: const TextStyle(fontSize: 13, color: YtuColors.textMuted, fontFeatures: tabularFigures)),
+            if (known) ...[
+              const SizedBox(height: 4),
+              Text(
+                'Hız ${(d.speedMps * 100).toStringAsFixed(1)} cm/s · açısal ${formatSigned(d.angularDps)}°/s',
+                style: const TextStyle(fontSize: 13, color: YtuColors.textMuted, fontFeatures: tabularFigures),
+              ),
+            ],
+            if (history.length > 1) ...[
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  for (final h in history.skip(1))
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: YtuColors.background,
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(iconFor(h), size: 14, color: YtuColors.textMuted),
+                          const SizedBox(width: 4),
+                          Text(
+                            h.direction == MotionDirection.none ? h.state.label : h.direction.label,
+                            style: const TextStyle(fontSize: 11, color: YtuColors.textMuted),
+                          ),
+                        ],
+                      ),
+                    ),
+                ],
+              ),
+            ],
+          ],
         ),
       ),
     );

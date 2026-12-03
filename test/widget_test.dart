@@ -62,4 +62,27 @@ void main() {
     await tester.tap(find.widgetWithText(NavigationDestination, 'Kontrol'));
     await tester.pump();
   });
+
+  testWidgets('Kalibre Et: marker görünmüyorsa uyarı veriyor', (tester) async {
+    await pumpApp(tester);
+    await tester.tap(find.widgetWithText(NavigationDestination, 'Debug'));
+    await tester.pump();
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 200)));
+    await tester.pump();
+
+    final button = find.ancestor(of: find.text('Kalibre Et'), matching: find.bySubtype<ButtonStyleButton>());
+    tester.widget<ButtonStyleButton>(button).onPressed!();
+    await tester.pumpAndSettle();
+    expect(find.text('ID 0 görünmüyor'), findsOneWidget);
+
+    await tester.enterText(find.byType(TextField), '50');
+    await tester.tap(find.text('Uygula'));
+    await tester.pump();
+    expect(find.textContaining('yeterince görülmedi'), findsOneWidget);
+
+    await tester.tap(find.text('Vazgeç'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(NavigationDestination, 'Kontrol'));
+    await tester.pump();
+  });
 }
