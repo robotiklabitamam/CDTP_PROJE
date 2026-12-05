@@ -296,7 +296,8 @@ namespace ble_link {
   // Ana döngü 1 Hz'de çağırır ya da modül kendisi 1 Hz'de gönderir:
   void setTelemetry(uint8_t batteryPct, bool charging, int16_t tiltCdeg,
                     uint16_t batteryMv, bool motorsEnabled, bool fault);
-  // Telefondan komut gelince çağrılır (BLE task bağlamında; kısa tut, kuyruğa at):
+  // Telefondan geçerli komut gelince çağrılır. Modül BLE görevinde yalnızca kuyruğa atar,
+  // callback ble_link::loop() içinden (ana döngü bağlamında) çağrılır:
   void onCommand(void (*cb)(uint8_t cmd));
   // Robot bir komutu işleme aldığında (kaynak telefon ya da eldiven) çağrılır:
   void notifyCommandEvent(uint8_t cmd, uint8_t source, uint8_t status,

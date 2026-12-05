@@ -1,6 +1,12 @@
-import 'package:material_ui/material_ui.dart';
+import 'dart:io' show Platform;
 
-import '../demo/demo_telemetry.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import '../ble/ble_robot_link.dart';
+import '../ble/fake_robot_link.dart';
+import '../ble/robot_link.dart';
 import 'pages/control_page.dart';
 import 'pages/debug_page.dart';
 import 'pages/records_page.dart';
@@ -26,12 +32,36 @@ class _HomeShellState extends State<HomeShell> {
     (title: 'Debug', icon: Icons.bug_report_outlined, selected: Icons.bug_report_rounded),
   ];
 
-  final DemoTelemetry _telemetry = DemoTelemetry()..start();
+  static const _simPrefKey = 'simulation_mode';
+
+  /// Gerçek BLE yalnızca telefonda; masaüstü/test ortamında simülasyon.
+  static final bool _bleAvailable = !kIsWeb && (Platform.isIOS || Platform.isAndroid);
+
+  late RobotLink _link = _bleAvailable ? BleRobotLink() : FakeRobotLink();
   int _index = 0;
 
   @override
+  void initState() {
+    super.initState();
+    if (_bleAvailable) _restoreSimulation();
+  }
+
+  Future<void> _restoreSimulation() async {
+    final prefs = await SharedPreferences.getInstance();
+    if ((prefs.getBool(_simPrefKey) ?? false) && mounted) _setSimulation(true, persist: false);
+  }
+
+  void _setSimulation(bool on, {bool persist = true}) {
+    if (on == _link.simulated) return;
+    final old = _link;
+    setState(() => _link = on ? FakeRobotLink() : BleRobotLink());
+    old.disconnect().whenComplete(old.dispose);
+    if (persist) SharedPreferences.getInstance().then((p) => p.setBool(_simPrefKey, on));
+  }
+
+  @override
   void dispose() {
-    _telemetry.dispose();
+    _link.dispose();
     super.dispose();
   }
 
@@ -67,15 +97,19 @@ class _HomeShellState extends State<HomeShell> {
             ),
           ],
         ),
-        bottom: StatusBar(telemetry: _telemetry),
+        bottom: StatusBar(telemetry: _link),
       ),
       body: IndexedStack(
         index: _index,
         children: [
-          const ControlPage(),
+          ControlPage(
+            link: _link,
+            simulationAvailable: _bleAvailable,
+            onSimulationChanged: _setSimulation,
+          ),
           const TestPage(),
           const RecordsPage(),
-          DebugPage(active: _index == _debugTab, telemetry: _telemetry),
+          DebugPage(active: _index == _debugTab, telemetry: _link),
         ],
       ),
       bottomNavigationBar: NavigationBar(

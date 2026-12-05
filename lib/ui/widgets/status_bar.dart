@@ -2,7 +2,7 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
-import '../../demo/demo_telemetry.dart';
+import '../../ble/robot_link.dart';
 import '../theme.dart';
 
 /// Her sayfanın üstündeki sabit çubuk (README 4.1):
@@ -10,7 +10,7 @@ import '../theme.dart';
 class StatusBar extends StatelessWidget implements PreferredSizeWidget {
   const StatusBar({super.key, required this.telemetry});
 
-  final DemoTelemetry telemetry;
+  final RobotLink telemetry;
 
   static const double height = 44;
 
@@ -24,6 +24,7 @@ class StatusBar extends StatelessWidget implements PreferredSizeWidget {
       builder: (context, _) {
         final t = telemetry;
         final disconnected = t.link == LinkStatus.disconnected;
+        final hasData = t.telemetry != null;
         final stale = t.isStale;
         final fg = disconnected ? Colors.white : YtuColors.navy;
 
@@ -46,7 +47,7 @@ class StatusBar extends StatelessWidget implements PreferredSizeWidget {
                 Expanded(
                   child: Align(
                     alignment: Alignment.centerLeft,
-                    child: _Tilt(tiltDeg: t.tiltDeg, stale: stale, baseColor: fg),
+                    child: _Tilt(tiltDeg: hasData ? t.tiltDeg : null, stale: stale, baseColor: fg),
                   ),
                 ),
                 _Link(status: t.link, simulated: t.simulated, color: fg),
@@ -54,7 +55,7 @@ class StatusBar extends StatelessWidget implements PreferredSizeWidget {
                   child: Align(
                     alignment: Alignment.centerRight,
                     child: _Battery(
-                      pct: t.batteryPct,
+                      pct: hasData ? t.batteryPct : null,
                       charging: t.charging,
                       stale: stale,
                       baseColor: fg,
@@ -79,12 +80,24 @@ String formatSigned(double v, {int digits = 1}) {
 class _Tilt extends StatelessWidget {
   const _Tilt({required this.tiltDeg, required this.stale, required this.baseColor});
 
-  final double tiltDeg;
+  /// Hiç telemetri gelmediyse null.
+  final double? tiltDeg;
   final bool stale;
   final Color baseColor;
 
   @override
   Widget build(BuildContext context) {
+    final tiltDeg = this.tiltDeg;
+    if (tiltDeg == null) {
+      return const Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(Icons.arrow_upward_rounded, size: 18, color: YtuColors.stale),
+          SizedBox(width: 4),
+          Text('—°', style: TextStyle(color: YtuColors.stale)),
+        ],
+      );
+    }
     final abs = tiltDeg.abs();
     final color = stale
         ? YtuColors.stale
@@ -116,12 +129,14 @@ class _Battery extends StatelessWidget {
     required this.baseColor,
   });
 
-  final int pct;
+  /// Hiç telemetri gelmediyse null.
+  final int? pct;
   final bool charging;
   final bool stale;
   final Color baseColor;
 
   IconData get _icon {
+    final pct = this.pct!;
     if (pct >= 95) return Icons.battery_full_rounded;
     if (pct >= 80) return Icons.battery_6_bar_rounded;
     if (pct >= 65) return Icons.battery_5_bar_rounded;
@@ -134,6 +149,17 @@ class _Battery extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final pct = this.pct;
+    if (pct == null) {
+      return const Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(Icons.battery_unknown_rounded, size: 18, color: YtuColors.stale),
+          SizedBox(width: 2),
+          Text('—%', style: TextStyle(color: YtuColors.stale)),
+        ],
+      );
+    }
     final color = stale ? YtuColors.stale : (pct < 20 ? YtuColors.danger : baseColor);
     return Row(
       mainAxisSize: MainAxisSize.min,
@@ -162,6 +188,7 @@ class _Link extends StatelessWidget {
       LinkStatus.connected => (Icons.bluetooth_connected_rounded, 'Bağlı'),
       LinkStatus.searching => (Icons.bluetooth_searching_rounded, 'Aranıyor'),
       LinkStatus.disconnected => (Icons.bluetooth_disabled_rounded, 'Kopuk'),
+      LinkStatus.idle => (Icons.bluetooth_rounded, 'Bağlı değil'),
     };
     return Row(
       mainAxisSize: MainAxisSize.min,

@@ -4,7 +4,7 @@ import 'package:camera/camera.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../demo/demo_telemetry.dart';
+import '../../ble/robot_link.dart';
 import '../../vision/aruco_detector.dart';
 import '../../vision/calibration_store.dart';
 import '../../vision/motion_analyzer.dart';
@@ -22,7 +22,7 @@ class DebugPage extends StatefulWidget {
   const DebugPage({super.key, required this.active, required this.telemetry});
 
   final bool active;
-  final DemoTelemetry telemetry;
+  final RobotLink telemetry;
 
   @override
   State<DebugPage> createState() => _DebugPageState();
@@ -216,7 +216,7 @@ class _DebugPageState extends State<DebugPage> with WidgetsBindingObserver {
           builder: (context, _) {
             final t = widget.telemetry;
             return _ValueSection(
-              title: 'Telemetri (simülasyon, 1 Hz)',
+              title: t.simulated ? 'Telemetri (simülasyon, 1 Hz)' : 'Telemetri (BLE, 1 Hz)',
               icon: Icons.sensors_rounded,
               values: [
                 ('seq', '${t.seq}'),
@@ -225,6 +225,8 @@ class _DebugPageState extends State<DebugPage> with WidgetsBindingObserver {
                 ('Eğim', '${formatSigned(t.tiltDeg, digits: 2)}°'),
                 ('Batarya', '${t.batteryMv} mV'),
                 ('robot_ms', '${t.robotMs}'),
+                ('Kayıp paket', '${t.lostPackets}'),
+                ('Kopma sayısı', '${t.outages.length}'),
               ],
             );
           },

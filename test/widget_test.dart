@@ -85,4 +85,26 @@ void main() {
     await tester.tap(find.widgetWithText(NavigationDestination, 'Kontrol'));
     await tester.pump();
   });
+
+  testWidgets('Kontrol: simülasyonda Cihaz Ara → Bağlan → İLERİ → olay listesi', (tester) async {
+    await pumpApp(tester);
+    expect(find.text('Bağlı değil'), findsWidgets);
+
+    await tester.tap(find.text('Cihaz Ara'));
+    await tester.pump(const Duration(seconds: 2));
+    expect(find.text('CDTP-ROBOT (simülasyon)'), findsOneWidget);
+
+    await tester.tap(find.text('Bağlan'));
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.text('Bağlı'), findsWidgets);
+    expect(find.text('Bağlantıyı Kes'), findsOneWidget);
+
+    await tester.tap(find.text('İLERİ'));
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.scrollUntilVisible(find.text('Telefon'), 200);
+    expect(find.text('İLERİ'), findsNWidgets(2)); // buton + olay satırı
+    expect(find.text('60 ms'), findsOneWidget);
+    expect(find.byIcon(Icons.check_circle_rounded), findsOneWidget);
+  });
 }

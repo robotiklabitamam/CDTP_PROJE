@@ -75,6 +75,21 @@ void main() {
     await openTab(tester, 'Kontrol');
     await shoot(tester, '1_kontrol');
 
+    // Simülasyonda bağlan ve birkaç komut gönder.
+    await tester.tap(find.text('Cihaz Ara'));
+    await tester.pump(const Duration(seconds: 2));
+    await shoot(tester, '1_kontrol_tarama');
+    await tester.tap(find.text('Bağlan'));
+    await tester.pump(const Duration(milliseconds: 500));
+    for (final c in ['İLERİ', 'SOL', 'DUR']) {
+      await tester.tap(find.text(c));
+      await tester.pump(const Duration(milliseconds: 200));
+    }
+    await tester.pump(const Duration(seconds: 1));
+    await shoot(tester, '1_kontrol_bagli');
+    await scrollToEnd(tester);
+    await shoot(tester, '1_kontrol_olaylar');
+
     await openTab(tester, 'Test');
     await shoot(tester, '2_test_ust');
     await scrollToEnd(tester);

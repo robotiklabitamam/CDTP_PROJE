@@ -47,6 +47,8 @@
 			</array>
 		</dict>
 	</dict>
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>Robota (ESP32) Bluetooth ile bağlanıp telemetri almak ve komut göndermek için kullanılır.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Robotun hareketini tespit etmek ve testleri videoya kaydetmek için kamera kullanılır.</string>
 	<key>UIApplicationSupportsIndirectInputEvents</key>
