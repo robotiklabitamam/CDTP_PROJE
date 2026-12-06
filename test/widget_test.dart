@@ -49,6 +49,23 @@ void main() {
     await tester.pump();
   });
 
+  testWidgets('Test: ön kontrol eksikken Testi Başlat pasif, C/E yakında', (tester) async {
+    await pumpApp(tester);
+    await tester.tap(find.widgetWithText(NavigationDestination, 'Test'));
+    await tester.pump();
+    expect(find.text('C · Şarj Etme (yakında)'), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('Kalibrasyon yapıldı'), 200);
+    expect(find.text('BLE bağlı ve son 2 s içinde telemetri geldi'), findsOneWidget);
+    expect(find.byIcon(Icons.cancel_rounded), findsWidgets);
+    await tester.scrollUntilVisible(find.text('Testi Başlat'), 200);
+    final start = find.ancestor(of: find.text('Testi Başlat'), matching: find.bySubtype<ButtonStyleButton>());
+    expect(tester.widget<ButtonStyleButton>(start).onPressed, isNull);
+    final stop = find.ancestor(of: find.text('Testi Bitir'), matching: find.bySubtype<ButtonStyleButton>());
+    expect(tester.widget<ButtonStyleButton>(stop).onPressed, isNull);
+    await tester.tap(find.widgetWithText(NavigationDestination, 'Kontrol'));
+    await tester.pump();
+  });
+
   testWidgets('Debug sekmesi kamera olmayan ortamda mesaj gösteriyor', (tester) async {
     await pumpApp(tester);
     await tester.tap(find.widgetWithText(NavigationDestination, 'Debug'));

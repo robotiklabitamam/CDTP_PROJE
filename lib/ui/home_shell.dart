@@ -1,12 +1,18 @@
-import 'dart:io' show Platform;
+import 'dart:io' show Directory, Platform;
 
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:material_ui/material_ui.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../ble/ble_robot_link.dart';
 import '../ble/fake_robot_link.dart';
 import '../ble/robot_link.dart';
+import '../records/record_store.dart';
+import '../test_engine/test_runner.dart';
+import '../test_engine/test_trace.dart';
+import '../vision/camera_session.dart';
+import '../vision/vision_pipeline.dart';
 import 'pages/control_page.dart';
 import 'pages/debug_page.dart';
 import 'pages/records_page.dart';
@@ -22,7 +28,8 @@ class HomeShell extends StatefulWidget {
   State<HomeShell> createState() => _HomeShellState();
 }
 
-class _HomeShellState extends State<HomeShell> {
+class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
+  static const _testTab = 1;
   static const _debugTab = 3;
 
   static const _tabs = [
@@ -40,10 +47,64 @@ class _HomeShellState extends State<HomeShell> {
   late RobotLink _link = _bleAvailable ? BleRobotLink() : FakeRobotLink();
   int _index = 0;
 
+  /// Görüntü hattı ve kamera Debug ve Test sekmelerinde ortak.
+  final VisionPipeline _vision = VisionPipeline();
+  late final CameraSession _camera = CameraSession(_vision);
+  late final TestRunner _runner = TestRunner(
+    store: () async => RecordStore(Directory('${(await getApplicationDocumentsDirectory()).path}/records')),
+  );
+
+  bool _cameraOn = false;
+  bool _foreground = true;
+
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _vision.loadCalibration();
+    _runner.addListener(_syncCamera);
     if (_bleAvailable) _restoreSimulation();
+  }
+
+  /// Kamera Test/Debug sekmesi görünürken ya da test sürerken açık tutulur.
+  void _syncCamera() {
+    final want = _foreground && (_index == _testTab || _index == _debugTab || _runner.running);
+    if (want == _cameraOn) return;
+    _cameraOn = want;
+    if (want) {
+      _vision.start();
+      _camera.open();
+    } else {
+      _vision.stop();
+      _camera.close();
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused || state == AppLifecycleState.hidden) {
+      _foreground = false;
+      // Arka planda kamera kapanır; süren test KALDI olarak kaydedilir.
+      if (_runner.phase == RunPhase.running) {
+        _runner.finish(EndReason.aborted);
+      } else {
+        _syncCamera();
+      }
+    } else if (state == AppLifecycleState.resumed) {
+      _foreground = true;
+      _syncCamera();
+    }
+  }
+
+  void _selectTab(int i) {
+    if (i == _debugTab && _runner.running) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Test sürerken Debug sekmesi kullanılamaz.')),
+      );
+      return;
+    }
+    setState(() => _index = i);
+    _syncCamera();
   }
 
   Future<void> _restoreSimulation() async {
@@ -53,6 +114,12 @@ class _HomeShellState extends State<HomeShell> {
 
   void _setSimulation(bool on, {bool persist = true}) {
     if (on == _link.simulated) return;
+    if (_runner.running) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Test sürerken simülasyon modu değiştirilemez.')),
+      );
+      return;
+    }
     final old = _link;
     setState(() => _link = on ? FakeRobotLink() : BleRobotLink());
     old.disconnect().whenComplete(old.dispose);
@@ -61,6 +128,11 @@ class _HomeShellState extends State<HomeShell> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _runner.removeListener(_syncCamera);
+    _runner.dispose();
+    _camera.dispose();
+    _vision.dispose();
     _link.dispose();
     super.dispose();
   }
@@ -107,14 +179,14 @@ class _HomeShellState extends State<HomeShell> {
             simulationAvailable: _bleAvailable,
             onSimulationChanged: _setSimulation,
           ),
-          const TestPage(),
-          const RecordsPage(),
-          DebugPage(active: _index == _debugTab, telemetry: _link),
+          TestPage(runner: _runner, camera: _camera, link: _link),
+          RecordsPage(runner: _runner),
+          DebugPage(camera: _camera, telemetry: _link),
         ],
       ),
       bottomNavigationBar: NavigationBar(
         selectedIndex: _index,
-        onDestinationSelected: (i) => setState(() => _index = i),
+        onDestinationSelected: _selectTab,
         destinations: [
           for (final tab in _tabs)
             NavigationDestination(

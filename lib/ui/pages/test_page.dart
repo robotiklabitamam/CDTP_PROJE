@@ -1,34 +1,37 @@
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
 
+import '../../ble/robot_link.dart';
+import '../../test_engine/evaluators.dart';
+import '../../test_engine/test_runner.dart';
+import '../../test_engine/test_trace.dart';
+import '../../test_engine/thresholds.dart';
+import '../../vision/camera_session.dart';
+import '../../vision/motion_analyzer.dart';
+import '../../vision/vision_config.dart';
 import '../theme.dart';
+import '../widgets/camera_view.dart';
+import '../widgets/result_view.dart';
 import '../widgets/section_card.dart';
 
-/// README 7. bölümdeki görevler.
-enum TestTask {
-  staticBalance('A', 'Statik Denge', Icons.accessibility_new_rounded,
-      '30 s boyunca yer değiştirme < 10 cm, |eğim| < 15°, kutu robot üzerinde.'),
-  guidance('B', 'Robot Yönlendirmesi', Icons.alt_route_rounded,
-      'Seçilen yönde 0,8–1,2 m hareket, sonunda ≥ 3 s durma, her komutta tepki < 2 s.'),
-  charging('C', 'Şarj Etme', Icons.ev_station_rounded,
-      'Robot durduktan sonra en geç 5 s içinde şarj başlamalı.'),
-  integrated('E', 'Bütünleşik Görev', Icons.hub_rounded,
-      'Denge → komutlarla hareket → hedefte bekleme → istasyona yönelme → şarj.');
-
-  const TestTask(this.module, this.title, this.icon, this.criteria);
-
-  final String module;
-  final String title;
-  final IconData icon;
-  final String criteria;
+extension TestTaskIcon on TestTask {
+  IconData get icon => switch (this) {
+        TestTask.staticBalance => Icons.accessibility_new_rounded,
+        TestTask.guidance => Icons.alt_route_rounded,
+        TestTask.charging => Icons.ev_station_rounded,
+        TestTask.integrated => Icons.hub_rounded,
+      };
 }
 
-enum ExpectedDirection { forward, backward }
-
-/// 2. sekme: görev seçimi, kamera önizlemesi, sayaç ve test kontrolleri.
-///
-/// Tasarım aşaması: Kalibrasyon / Testi Başlat / Testi Bitir henüz bir şey yapmaz.
+/// 2. sekme: görev seçimi, ön kontrol, kamera, sayaç, Testi Başlat/Bitir ve
+/// sonuç (uygulama.md 5. bölüm). Sonuç ekranında sonucu değiştiren kontrol yoktur.
 class TestPage extends StatefulWidget {
-  const TestPage({super.key});
+  const TestPage({super.key, required this.runner, required this.camera, required this.link});
+
+  final TestRunner runner;
+  final CameraSession camera;
+  final RobotLink link;
 
   @override
   State<TestPage> createState() => _TestPageState();
@@ -38,236 +41,256 @@ class _TestPageState extends State<TestPage> {
   TestTask _task = TestTask.staticBalance;
   ExpectedDirection _direction = ExpectedDirection.forward;
 
+  TestRunner get _runner => widget.runner;
+
+  /// Ön kontrol koşulları (5.2): (açıklama, sağlandı mı).
+  List<(String, bool)> _preflight() {
+    final v = widget.camera.vision;
+    return [
+      ('BLE bağlı ve son 2 s içinde telemetri geldi', widget.link.isConnected && !widget.link.isStale),
+      ('Kamera açık ve robot marker\'ı (ID 0) görüntüde', widget.camera.isOpen && v.isVisible(VisionConfig.robotId)),
+      ('Kutu marker\'ı (ID 1) görüntüde', v.isVisible(VisionConfig.boxId)),
+      ('Kalibrasyon yapıldı', v.calibration != null),
+      ('Zemin düzlemi kestirildi', v.tracker.plane.plane != null),
+    ];
+  }
+
   @override
   Widget build(BuildContext context) {
-    return ListView(
-      padding: const EdgeInsets.all(16),
-      children: [
-        SectionCard(
-          title: 'Görev Seçimi',
-          icon: Icons.assignment_rounded,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  for (final task in TestTask.values)
-                    ChoiceChip(
-                      selected: task == _task,
-                      showCheckmark: false,
-                      avatar: Icon(
-                        task.icon,
-                        size: 18,
-                        color: task == _task ? Colors.white : YtuColors.navy,
-                      ),
-                      label: Text('${task.module} · ${task.title}'),
-                      onSelected: (_) => setState(() => _task = task),
-                    ),
-                ],
+    return ListenableBuilder(
+      listenable: Listenable.merge([_runner, widget.camera, widget.camera.vision, widget.link]),
+      builder: (context, _) {
+        final phase = _runner.phase;
+        final busy = _runner.running;
+        final checks = _preflight();
+        final ready = checks.every((c) => c.$2);
+        final task = busy || phase == RunPhase.done ? _runner.trace?.task ?? _task : _task;
+
+        return ListView(
+          padding: const EdgeInsets.all(16),
+          children: [
+            if (phase == RunPhase.done && _runner.result != null) ...[
+              _ResultCard(runner: _runner),
+              const SizedBox(height: 14),
+            ],
+            _taskCard(task, enabled: !busy),
+            const SizedBox(height: 14),
+            CameraPreviewBox(
+              camera: widget.camera,
+              showReticle: !busy,
+              topLeft: PreviewBadge(
+                icon: Icons.fiber_manual_record,
+                iconColor: widget.camera.recording ? Colors.redAccent : Colors.white38,
+                text: widget.camera.recording ? 'REC' : 'Kayıt yok',
               ),
-              const SizedBox(height: 12),
-              Container(
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: YtuColors.goldLight,
-                  borderRadius: BorderRadius.circular(12),
+              bottom: _overlay(),
+            ),
+            const SizedBox(height: 14),
+            _TimerCard(runner: _runner, task: task),
+            if (busy && task == TestTask.guidance) ...[
+              const SizedBox(height: 14),
+              _CommandsCard(runner: _runner),
+            ],
+            if (!busy) ...[
+              const SizedBox(height: 14),
+              _PreflightCard(checks: checks),
+            ],
+            const SizedBox(height: 14),
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: busy ? null : () => showCalibrationDialog(context, widget.camera.vision),
+                    icon: const Icon(Icons.tune_rounded),
+                    label: const Text('Kalibrasyon'),
+                  ),
                 ),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Icon(Icons.flag_rounded, size: 18, color: YtuColors.navy),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        _task.criteria,
-                        style: const TextStyle(fontSize: 13, color: YtuColors.navy),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              if (_task == TestTask.guidance) ...[
-                const SizedBox(height: 12),
-                const Text(
-                  'Beklenen yön',
-                  style: TextStyle(fontWeight: FontWeight.w600, color: YtuColors.navy),
-                ),
-                const SizedBox(height: 6),
-                SegmentedButton<ExpectedDirection>(
-                  segments: const [
-                    ButtonSegment(
-                      value: ExpectedDirection.forward,
-                      label: Text('İleri'),
-                      icon: Icon(Icons.arrow_upward_rounded),
-                    ),
-                    ButtonSegment(
-                      value: ExpectedDirection.backward,
-                      label: Text('Geri'),
-                      icon: Icon(Icons.arrow_downward_rounded),
-                    ),
-                  ],
-                  selected: {_direction},
-                  onSelectionChanged: (s) => setState(() => _direction = s.first),
-                  style: SegmentedButton.styleFrom(
-                    selectedBackgroundColor: YtuColors.navy,
-                    selectedForegroundColor: Colors.white,
-                    foregroundColor: YtuColors.navy,
-                    side: const BorderSide(color: YtuColors.gold),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: busy ? null : () => widget.camera.vision.tracker.reset(),
+                    icon: const Icon(Icons.restart_alt_rounded),
+                    label: const Text('Zemini Sıfırla'),
                   ),
                 ),
               ],
-            ],
-          ),
-        ),
-        const SizedBox(height: 14),
-        const _CameraPlaceholder(),
-        const SizedBox(height: 14),
-        const _TimerCard(),
-        const SizedBox(height: 14),
-        const _PreflightCard(),
-        const SizedBox(height: 14),
-        Row(
-          children: [
-            Expanded(
-              child: OutlinedButton.icon(
-                onPressed: () {},
-                icon: const Icon(Icons.tune_rounded),
-                label: const Text('Kalibrasyon'),
-              ),
             ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: OutlinedButton.icon(
-                onPressed: () {},
-                icon: const Icon(Icons.ev_station_rounded),
-                label: const Text('İstasyonu Kaydet'),
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 10),
-        Row(
-          children: [
-            Expanded(
-              child: FilledButton.icon(
-                onPressed: () {},
-                icon: const Icon(Icons.play_arrow_rounded),
-                label: const Text('Testi Başlat'),
-              ),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: FilledButton.icon(
-                onPressed: () {},
-                style: FilledButton.styleFrom(
-                  backgroundColor: YtuColors.gold,
-                  foregroundColor: YtuColors.navy,
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Expanded(
+                  child: FilledButton.icon(
+                    onPressed: !busy && ready && _task.implemented ? _start : null,
+                    icon: const Icon(Icons.play_arrow_rounded),
+                    label: const Text('Testi Başlat'),
+                  ),
                 ),
-                icon: const Icon(Icons.stop_rounded),
-                label: const Text('Testi Bitir'),
-              ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: FilledButton.icon(
+                    onPressed: phase == RunPhase.running ? () => _runner.finish() : null,
+                    style: FilledButton.styleFrom(
+                      backgroundColor: YtuColors.gold,
+                      foregroundColor: YtuColors.navy,
+                    ),
+                    icon: const Icon(Icons.stop_rounded),
+                    label: const Text('Testi Bitir'),
+                  ),
+                ),
+              ],
             ),
+            if (phase == RunPhase.starting || phase == RunPhase.saving) ...[
+              const SizedBox(height: 12),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)),
+                  const SizedBox(width: 10),
+                  Text(phase == RunPhase.starting ? 'Video kaydı başlatılıyor…' : 'Değerlendiriliyor ve kaydediliyor…'),
+                ],
+              ),
+            ],
           ],
-        ),
+        );
+      },
+    );
+  }
+
+  Future<void> _start() async {
+    await _runner.start(task: _task, direction: _direction, link: widget.link, camera: widget.camera);
+    final err = _runner.videoError;
+    if (err != null && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('$err\nTest video olmadan sürüyor.')),
+      );
+    }
+  }
+
+  Widget _overlay() {
+    final v = widget.camera.vision;
+    final d = v.decision;
+    final trace = _runner.trace;
+    String dist = '—';
+    if (_runner.running && trace != null) {
+      final m = liveDistanceM(trace);
+      if (m != null) dist = '${(m).toStringAsFixed(2)} m';
+    }
+    return Wrap(
+      spacing: 6,
+      runSpacing: 6,
+      children: [
+        PreviewBadge(icon: Icons.directions_run_rounded, text: 'Durum: ${d.state.label}'),
+        PreviewBadge(icon: Icons.explore_rounded, text: 'Yön: ${d.direction == MotionDirection.none ? '—' : d.direction.label}'),
+        PreviewBadge(icon: Icons.straighten_rounded, text: dist),
       ],
     );
   }
-}
 
-class _CameraPlaceholder extends StatelessWidget {
-  const _CameraPlaceholder();
-
-  @override
-  Widget build(BuildContext context) {
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(18),
-      child: AspectRatio(
-        aspectRatio: 4 / 3,
-        child: Container(
-          color: YtuColors.navyDark,
-          child: Stack(
+  Widget _taskCard(TestTask task, {required bool enabled}) {
+    return SectionCard(
+      title: 'Görev Seçimi',
+      icon: Icons.assignment_rounded,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
             children: [
-              const Center(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(Icons.videocam_off_rounded, size: 44, color: YtuColors.gold),
-                    SizedBox(height: 8),
-                    Text(
-                      'Kamera önizlemesi',
-                      style: TextStyle(color: Colors.white, fontWeight: FontWeight.w600),
-                    ),
-                    SizedBox(height: 2),
-                    Text(
-                      'Test başlatıldığında burada görünecek',
-                      style: TextStyle(color: Colors.white60, fontSize: 12),
-                    ),
-                  ],
+              for (final t in TestTask.values)
+                ChoiceChip(
+                  selected: t == task,
+                  showCheckmark: false,
+                  avatar: Icon(t.icon, size: 18, color: t == task ? Colors.white : YtuColors.navy),
+                  label: Text('${t.module} · ${t.title}${t.implemented ? '' : ' (yakında)'}'),
+                  onSelected: enabled && t.implemented ? (_) => setState(() => _task = t) : null,
                 ),
-              ),
-              const Positioned(
-                left: 10,
-                top: 10,
-                child: _OverlayChip(icon: Icons.fiber_manual_record, text: 'REC', dim: true),
-              ),
-              Positioned(
-                left: 10,
-                right: 10,
-                bottom: 10,
-                child: Wrap(
-                  spacing: 6,
-                  runSpacing: 6,
-                  children: const [
-                    _OverlayChip(icon: Icons.directions_run_rounded, text: 'Durum: —'),
-                    _OverlayChip(icon: Icons.explore_rounded, text: 'Yön: —'),
-                    _OverlayChip(icon: Icons.straighten_rounded, text: '0.00 m'),
-                  ],
-                ),
-              ),
             ],
           ),
-        ),
-      ),
-    );
-  }
-}
-
-class _OverlayChip extends StatelessWidget {
-  const _OverlayChip({required this.icon, required this.text, this.dim = false});
-
-  final IconData icon;
-  final String text;
-  final bool dim;
-
-  @override
-  Widget build(BuildContext context) {
-    final color = dim ? Colors.white38 : Colors.white;
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-      decoration: BoxDecoration(
-        color: Colors.black.withValues(alpha: 0.35),
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: YtuColors.gold.withValues(alpha: 0.6)),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(icon, size: 14, color: dim ? Colors.white38 : YtuColors.gold),
-          const SizedBox(width: 4),
-          Text(text, style: TextStyle(color: color, fontSize: 12, fontWeight: FontWeight.w600)),
+          const SizedBox(height: 12),
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(color: YtuColors.goldLight, borderRadius: BorderRadius.circular(12)),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Icon(Icons.flag_rounded, size: 18, color: YtuColors.navy),
+                const SizedBox(width: 8),
+                Expanded(child: Text(task.criteria, style: const TextStyle(fontSize: 13, color: YtuColors.navy))),
+              ],
+            ),
+          ),
+          if (task == TestTask.guidance) ...[
+            const SizedBox(height: 12),
+            const Text('Beklenen yön', style: TextStyle(fontWeight: FontWeight.w600, color: YtuColors.navy)),
+            const SizedBox(height: 6),
+            SegmentedButton<ExpectedDirection>(
+              segments: const [
+                ButtonSegment(
+                  value: ExpectedDirection.forward,
+                  label: Text('İleri'),
+                  icon: Icon(Icons.arrow_upward_rounded),
+                ),
+                ButtonSegment(
+                  value: ExpectedDirection.backward,
+                  label: Text('Geri'),
+                  icon: Icon(Icons.arrow_downward_rounded),
+                ),
+              ],
+              selected: {_runner.trace?.expectedDirection ?? _direction},
+              onSelectionChanged: enabled ? (s) => setState(() => _direction = s.first) : null,
+              style: SegmentedButton.styleFrom(
+                selectedBackgroundColor: YtuColors.navy,
+                selectedForegroundColor: Colors.white,
+                foregroundColor: YtuColors.navy,
+                side: const BorderSide(color: YtuColors.gold),
+              ),
+            ),
+            const SizedBox(height: 8),
+            const Text(
+              'Komutlar eldivenden gelir; test sırasında telefondan yalnızca DUR gönderilebilir.',
+              style: TextStyle(fontSize: 12, color: YtuColors.textMuted),
+            ),
+          ],
         ],
       ),
     );
   }
 }
 
+/// Test sırasında başlangıç konumundan anlık uzaklık (m).
+double? liveDistanceM(TestTrace trace) {
+  final poses = [for (final s in trace.poses) if (s.hasPose) s];
+  if (poses.length < 2) return null;
+  final a = poses.first, b = poses.last;
+  return math.sqrt(math.pow(b.x! - a.x!, 2) + math.pow(b.y! - a.y!, 2));
+}
+
+String formatClock(Duration d) {
+  final m = d.inMinutes.toString().padLeft(2, '0');
+  final s = (d.inSeconds % 60).toString().padLeft(2, '0');
+  final ds = (d.inMilliseconds % 1000) ~/ 100;
+  return '$m:$s.$ds';
+}
+
 class _TimerCard extends StatelessWidget {
-  const _TimerCard();
+  const _TimerCard({required this.runner, required this.task});
+
+  final TestRunner runner;
+  final TestTask task;
 
   @override
   Widget build(BuildContext context) {
+    final elapsed = runner.elapsed;
+    final running = runner.phase == RunPhase.running;
+    String? hint;
+    double? progress;
+    if (running && task == TestTask.staticBalance) {
+      progress = (elapsed.inMilliseconds / Thresholds.balanceDuration.inMilliseconds).clamp(0, 1);
+      hint = 'Hedef ${Thresholds.balanceDuration.inSeconds} s · süre dolunca test kendiliğinden biter';
+    } else if (running && task == TestTask.guidance) {
+      hint = 'Robot gidip ${Thresholds.guidanceFinalStop.inSeconds} s durunca test kendiliğinden biter';
+    }
     return Card(
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 16),
@@ -275,31 +298,33 @@ class _TimerCard extends StatelessWidget {
           children: [
             const Text(
               'TEST SÜRESİ',
-              style: TextStyle(
-                fontSize: 12,
-                letterSpacing: 1.2,
-                fontWeight: FontWeight.w700,
-                color: YtuColors.textMuted,
-              ),
+              style: TextStyle(fontSize: 12, letterSpacing: 1.2, fontWeight: FontWeight.w700, color: YtuColors.textMuted),
             ),
             const SizedBox(height: 4),
-            const Text(
-              '00:00.0',
-              style: TextStyle(
+            Text(
+              formatClock(elapsed),
+              style: const TextStyle(
                 fontSize: 52,
                 fontWeight: FontWeight.w800,
                 color: YtuColors.navy,
                 fontFeatures: tabularFigures,
               ),
             ),
-            Container(
-              height: 3,
-              width: 64,
-              decoration: BoxDecoration(
-                color: YtuColors.gold,
-                borderRadius: BorderRadius.circular(2),
+            if (progress != null)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 6),
+                child: LinearProgressIndicator(value: progress, color: YtuColors.gold, minHeight: 6),
+              )
+            else
+              Container(
+                height: 3,
+                width: 64,
+                decoration: BoxDecoration(color: YtuColors.gold, borderRadius: BorderRadius.circular(2)),
               ),
-            ),
+            if (hint != null) ...[
+              const SizedBox(height: 6),
+              Text(hint, textAlign: TextAlign.center, style: const TextStyle(fontSize: 12, color: YtuColors.textMuted)),
+            ],
           ],
         ),
       ),
@@ -307,34 +332,142 @@ class _TimerCard extends StatelessWidget {
   }
 }
 
-class _PreflightCard extends StatelessWidget {
-  const _PreflightCard();
+/// B sırasında gelen komutlar ve ölçülen tepki süreleri.
+class _CommandsCard extends StatelessWidget {
+  const _CommandsCard({required this.runner});
+
+  final TestRunner runner;
 
   @override
   Widget build(BuildContext context) {
-    const items = [
-      'BLE bağlı ve son 2 s içinde telemetri geldi',
-      'Kamera açık ve robot marker\'ı görüntüde',
-      'Kalibrasyon yapıldı',
-    ];
+    final trace = runner.trace;
+    final cmds = trace == null ? const <CommandSample>[] : trace.commands;
+    return SectionCard(
+      title: 'Komutlar',
+      subtitle: 'Komut geldikten sonra robot ${Thresholds.maxReaction.inSeconds} s içinde harekete geçmeli',
+      icon: Icons.sensors_rounded,
+      child: cmds.isEmpty
+          ? const Padding(
+              padding: EdgeInsets.symmetric(vertical: 6),
+              child: Text('Henüz komut gelmedi. Eldivenden komut verin.',
+                  style: TextStyle(color: YtuColors.textMuted)),
+            )
+          : Column(
+              children: [
+                for (final c in cmds.reversed.take(6))
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 3),
+                    child: Row(
+                      children: [
+                        Text(formatClock(c.t), style: const TextStyle(fontFeatures: tabularFigures, fontSize: 13)),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            '${c.label} · ${c.source == 'glove' ? 'Eldiven' : c.source == 'phone' ? 'Telefon' : '?'}',
+                            style: const TextStyle(fontWeight: FontWeight.w600),
+                          ),
+                        ),
+                        _reaction(trace!, c),
+                      ],
+                    ),
+                  ),
+              ],
+            ),
+    );
+  }
+
+  Widget _reaction(TestTrace trace, CommandSample c) {
+    if (!c.isMotion) return const SizedBox.shrink();
+    final r = reactionTime(trace, c.t);
+    final late = runner.elapsed - c.t > Thresholds.maxReaction;
+    if (r == null) {
+      return Text(late ? 'hareket yok' : 'bekleniyor…',
+          style: TextStyle(fontSize: 13, color: late ? YtuColors.danger : YtuColors.textMuted));
+    }
+    final ok = r < Thresholds.maxReaction;
+    return Text(
+      '${(r.inMilliseconds / 1000).toStringAsFixed(2)} s',
+      style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: ok ? YtuColors.ok : YtuColors.danger),
+    );
+  }
+}
+
+class _PreflightCard extends StatelessWidget {
+  const _PreflightCard({required this.checks});
+
+  final List<(String, bool)> checks;
+
+  @override
+  Widget build(BuildContext context) {
     return SectionCard(
       title: 'Ön Kontrol',
       subtitle: 'Tüm koşullar sağlanınca test başlatılabilir',
       icon: Icons.checklist_rounded,
       child: Column(
         children: [
-          for (final item in items)
+          for (final (text, ok) in checks)
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 4),
               child: Row(
                 children: [
-                  const Icon(Icons.cancel_rounded, size: 20, color: YtuColors.danger),
+                  Icon(
+                    ok ? Icons.check_circle_rounded : Icons.cancel_rounded,
+                    size: 20,
+                    color: ok ? YtuColors.ok : YtuColors.danger,
+                  ),
                   const SizedBox(width: 10),
-                  Expanded(child: Text(item, style: const TextStyle(fontSize: 14))),
+                  Expanded(child: Text(text, style: const TextStyle(fontSize: 14))),
                 ],
               ),
             ),
         ],
+      ),
+    );
+  }
+}
+
+/// Test bitince gösterilen sonuç. Sonucu değiştiren hiçbir kontrol yoktur.
+class _ResultCard extends StatelessWidget {
+  const _ResultCard({required this.runner});
+
+  final TestRunner runner;
+
+  @override
+  Widget build(BuildContext context) {
+    final r = runner.result!;
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            ResultBanner(pass: r.pass),
+            const SizedBox(height: 10),
+            Text(
+              '${runner.trace?.task.module} · ${runner.trace?.task.title} · '
+              '${(runner.elapsed.inMilliseconds / 1000).toStringAsFixed(1)} s · ${runner.endReason?.label ?? ''}',
+              style: const TextStyle(fontSize: 13, color: YtuColors.textMuted),
+            ),
+            const SizedBox(height: 10),
+            CriteriaTable(criteria: r.criteria),
+            const SizedBox(height: 10),
+            if (runner.record != null)
+              Text(
+                'Kayıt: ${runner.record!.testId}\nSonuç kalıcı olarak kaydedildi ve değiştirilemez.',
+                style: const TextStyle(fontSize: 12, color: YtuColors.textMuted, fontFeatures: tabularFigures),
+              ),
+            if (runner.error != null)
+              Text(runner.error!, style: const TextStyle(fontSize: 12, color: YtuColors.danger)),
+            if (runner.videoError != null)
+              Text(runner.videoError!, style: const TextStyle(fontSize: 12, color: YtuColors.warning)),
+            const SizedBox(height: 10),
+            OutlinedButton.icon(
+              onPressed: runner.dismissResult,
+              icon: const Icon(Icons.add_rounded),
+              label: const Text('Yeni Test'),
+            ),
+          ],
+        ),
       ),
     );
   }

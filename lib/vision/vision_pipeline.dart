@@ -14,6 +14,23 @@ import 'robot_tracker.dart';
 import 'vision_config.dart';
 import 'vision_worker.dart';
 
+/// İşlenen bir karenin test motoru için özeti (zaman: [VisionPipeline.now]).
+class FrameObservation {
+  const FrameObservation({
+    required this.t,
+    required this.robotVisible,
+    this.ground,
+    required this.boxVisible,
+    this.boxRel,
+  });
+
+  final Duration t;
+  final bool robotVisible;
+  final GroundPose? ground;
+  final bool boxVisible;
+  final ({double x, double y})? boxRel;
+}
+
 /// Kamera karelerini alır, isolate'te ArUco tespiti yapar, robotu izler ve
 /// 1 Hz hareket kararı üretir. UI bu nesneyi dinler.
 class VisionPipeline extends ChangeNotifier {
@@ -38,6 +55,11 @@ class VisionPipeline extends ChangeNotifier {
   final Map<int, Duration> lastSeen = {};
 
   MotionDecision decision = MotionDecision.initial;
+
+  final _frames = StreamController<FrameObservation>.broadcast(sync: true);
+
+  /// Her işlenen kare için bir gözlem (test kaydı bunu dinler).
+  Stream<FrameObservation> get frames => _frames.stream;
 
   /// Son kararlar (en yeni başta), debug listesi için.
   final ListQueue<MotionDecision> history = ListQueue();
@@ -133,6 +155,15 @@ class VisionPipeline extends ChangeNotifier {
       lastSeen[m.id] = t;
     }
     tracker.onFrame(t, r.markers, r.width, r.height);
+    if (_frames.hasListener) {
+      _frames.add(FrameObservation(
+        t: t,
+        robotVisible: tracker.robotMarker != null,
+        ground: tracker.robotGround,
+        boxVisible: tracker.boxMarker != null,
+        boxRel: tracker.boxRel,
+      ));
+    }
 
     final robot = tracker.robotMarker;
     if (robot != null) _robotSides.add((t, robot.meanSidePx));
@@ -203,6 +234,7 @@ class VisionPipeline extends ChangeNotifier {
     _disposed = true;
     _decisionTimer?.cancel();
     _worker?.dispose();
+    _frames.close();
     super.dispose();
   }
 }

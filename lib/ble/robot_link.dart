@@ -161,6 +161,15 @@ abstract class RobotLink extends ChangeNotifier {
   /// En yeni başta.
   List<CommandLogEntry> get commandLog => List.unmodifiable(_log);
 
+  final _telemetryEvents = StreamController<({Duration at, TelemetryPacket packet})>.broadcast(sync: true);
+  final _cmdEvents = StreamController<({Duration at, CmdEventPacket event})>.broadcast(sync: true);
+
+  /// Gelen her telemetri paketi, varış anıyla (test kaydı bunu dinler).
+  Stream<({Duration at, TelemetryPacket packet})> get telemetryEvents => _telemetryEvents.stream;
+
+  /// Robotun bildirdiği her `CMD_EVENT`, telefona ulaştığı anla (4.4).
+  Stream<({Duration at, CmdEventPacket event})> get cmdEvents => _cmdEvents.stream;
+
   /// Test kipinde yalnızca DUR gönderilebilir (uygulama.md 4.3).
   bool _testMode = false;
   bool get testMode => _testMode;
@@ -329,6 +338,7 @@ abstract class RobotLink extends ChangeNotifier {
     if (prev != null) lostPackets += lostPacketsBetween(prev.seq, p.seq);
     _telemetry = p;
     _lastPacketAt = now;
+    _telemetryEvents.add((at: now, packet: p));
     if (_status != LinkStatus.connected) {
       _closeOutage();
       _setStatus(LinkStatus.connected);
@@ -347,6 +357,7 @@ abstract class RobotLink extends ChangeNotifier {
       notifyListeners();
       return;
     }
+    _cmdEvents.add((at: now, event: ev));
     // Telefondan gönderilen ve henüz olayı gelmemiş en yeni aynı komutu eşle.
     if (ev.source == CommandSource.phone) {
       final i = _log.indexWhere(
@@ -469,6 +480,8 @@ abstract class RobotLink extends ChangeNotifier {
     _watchdog?.cancel();
     _reconnectTimer?.cancel();
     _clock.stop();
+    _telemetryEvents.close();
+    _cmdEvents.close();
     super.dispose();
   }
 }
