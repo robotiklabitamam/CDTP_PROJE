@@ -27,6 +27,8 @@ Bütün alt testlerde: kutu düşerse (5 cm kayma ya da robot görünürken 1 s+
 | **Ö1.1** 30 s statik denge | süre ≥ 30 s (±2 s), marker en fazla 1 s kaybolur, yer değiştirme < 10 cm, \|eğim\| < 15° | 30 s dolunca |
 | **Ö1.2** ~1 m ileri + 3 s dur | yön ileri, net mesafe 0,8–1,2 m, sonda ≥ 3 s durma | yol alıp 3 s durunca |
 | **Ö1.3** ~1 m geri + 3 s dur | yön geri, net mesafe 0,8–1,2 m, sonda ≥ 3 s durma | yol alıp 3 s durunca |
+
+**Ö1 otomatik:** Ö1.2/Ö1.3'te robotu uygulama sürer: başlangıç konumu ölçülünce (2 s) İLERİ/GERİ gönderir, kamerada 0,95 m gidilince DUR gönderir (frenleme payı). 4 s içinde hareket yoksa ya da robot görünmez olursa DUR gönderilir; test elle bitirilirse de önce DUR gider. Bu komutlar "elle komut" sayılmaz (`manual_command_used` false), rapora `auto_drive` olarak yazılır. "Ö1.1 → Ö1.3 otomatik sırayla" açıkken bir alt test bitince 5 s geri sayımla sıradaki başlar; Ö1.4 elle eğme gerektirdiği için sıra orada durur.
 | **Ö1.4** ±10° toparlanma | robot ≥ +7° ve ≥ −7°'ye eğik tutulup bırakılır; **ikisinde de** bırakıldıktan sonra 10 s içinde \|eğim\| ≤ 5° (2 ardışık paket) | iki yön ölçülünce |
 | **Ö2.1–2.4** İLERİ / GERİ / SOLA / SAĞA | komut **eldivenden** ve doğru komut; **2 s içinde fiziksel tepki**; ileri/geri 0,4–0,6 m, dönüş 72–108° doğru yöne; ardından **eldivenden DUR** ve DUR'dan 2 s sonra robot hareketsiz; denge korunur | DUR'dan sonra robot durunca |
 

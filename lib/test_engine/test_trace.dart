@@ -60,6 +60,12 @@ enum SubTest {
   /// "Ö1.2" gibi kısa ad.
   String get code => '${group.code}.$no';
 
+  /// Uygulama robotu kendisi sürer (Ö1.2, Ö1.3).
+  bool get autoDrive => this == o1Forward || this == o1Backward;
+
+  /// İnsan müdahalesi gerekmeden arka arkaya koşulabilir (Ö1.1–Ö1.3).
+  bool get autoSequence => this == o1Balance || autoDrive;
+
   /// Ö2'de beklenen komut kodu (protokol 3.2).
   int? get commandCode => switch (this) {
         o2Forward => 0x01,
@@ -90,6 +96,7 @@ enum EndReason {
   markerLost('marker_lost', 'Robot marker\'ı 1 s\'den uzun görünmedi'),
   boxDropped('box_dropped', 'Kutu düştü'),
   timeout('timeout', 'Zaman aşımı'),
+  autoDriveFailed('auto_drive_failed', 'Otomatik sürüş başarısız (komut gitmedi ya da robot hareket etmedi)'),
   aborted('aborted', 'Test yarıda kesildi');
 
   const EndReason(this.id, this.label);

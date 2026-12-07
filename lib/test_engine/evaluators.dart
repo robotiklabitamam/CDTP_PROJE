@@ -159,6 +159,23 @@ EndReason? _autoEndLinearMove(TestTrace trace, Duration now) {
   return null;
 }
 
+/// Otomatik sürüş için: robotun başlangıç yönü boyunca şu ana kadar gittiği
+/// yol (m, + = ileri). Son kısa penceredeki pozların medyanıyla; ölçülemezse null.
+double? travelledAlongStart(TestTrace trace, Duration now) {
+  final start = _baselinePose(trace);
+  final cur = _medianPose(_posesIn(trace, now - Thresholds.balanceMedianWindow, now));
+  if (start == null || cur == null) return null;
+  return _along(start, cur.x - start.x, cur.y - start.y);
+}
+
+/// Başlangıç konumu ölçüldü mü (otomatik sürüş komutu bundan sonra gönderilir).
+bool hasBaseline(TestTrace trace, Duration now) {
+  for (final s in trace.poses) {
+    if (s.hasPose) return now - s.t >= Thresholds.balanceBaselineWindow;
+  }
+  return false;
+}
+
 // =============================================================================
 // Ö1.4: +10° ve −10° başlangıç eğiminden 10 s içinde toparlanma
 

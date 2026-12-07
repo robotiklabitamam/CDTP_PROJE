@@ -3,6 +3,7 @@ import 'dart:collection';
 import 'dart:math' as math;
 
 import 'package:camera/camera.dart';
+import 'package:clock/clock.dart';
 import 'package:flutter/foundation.dart';
 
 import 'aruco_detector.dart';
@@ -35,7 +36,7 @@ class FrameObservation {
 /// 1 Hz hareket kararı üretir. UI bu nesneyi dinler.
 class VisionPipeline extends ChangeNotifier {
   final RobotTracker tracker = RobotTracker();
-  final Stopwatch _clock = Stopwatch()..start();
+  final Stopwatch _clock = clock.stopwatch()..start();
 
   VisionWorker? _worker;
   Future<VisionWorker>? _starting;
@@ -60,6 +61,14 @@ class VisionPipeline extends ChangeNotifier {
 
   /// Her işlenen kare için bir gözlem (test kaydı bunu dinler).
   Stream<FrameObservation> get frames => _frames.stream;
+
+  /// Testlerde kamera olmadan kare gözlemi üretmek için.
+  @visibleForTesting
+  void debugAddFrame(FrameObservation o) {
+    lastSeen[VisionConfig.robotId] = o.t;
+    if (o.boxVisible) lastSeen[VisionConfig.boxId] = o.t;
+    _frames.add(o);
+  }
 
   /// Son kararlar (en yeni başta), debug listesi için.
   final ListQueue<MotionDecision> history = ListQueue();

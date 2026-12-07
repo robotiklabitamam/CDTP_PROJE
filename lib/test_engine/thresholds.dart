@@ -77,6 +77,20 @@ abstract final class Thresholds {
   /// Otomatik bitiş olmazsa test bu sürede zaman aşımıyla biter.
   static const guidanceTimeout = Duration(seconds: 120);
 
+  // ---------------------------------- Ö1.2 / Ö1.3: uygulamanın otomatik sürüşü
+
+  /// Test başladıktan bu kadar sonra (başlangıç konumu ölçülünce) komut gönderilir.
+  static const autoDriveDelay = Duration(seconds: 2);
+
+  /// Başlangıç yönü boyunca bu kadar gidilince DUR gönderilir (frenleme payı bırakılır, m).
+  static const autoDriveTargetM = 0.95;
+
+  /// Komuttan sonra bu sürede hareket başlamazsa DUR gönderilip test biter.
+  static const autoDriveNoMotion = Duration(seconds: 4);
+
+  /// Hedefe bu sürede varılamazsa DUR gönderilir.
+  static const autoDriveMaxTime = Duration(seconds: 15);
+
   // ------------------------------------------------ Ö1.4: ±10° toparlanma
 
   /// Robot bu eğime (aynı işaretle) getirilmiş sayılır: "yaklaşık 10°" (°).
@@ -137,6 +151,10 @@ abstract final class Thresholds {
         'motion_start_confirm_frames': motionStartConfirmFrames,
         'guidance_moved_m': guidanceMovedM,
         'guidance_timeout_s': _s(guidanceTimeout),
+        'auto_drive_delay_s': _s(autoDriveDelay),
+        'auto_drive_target_m': autoDriveTargetM,
+        'auto_drive_no_motion_s': _s(autoDriveNoMotion),
+        'auto_drive_max_time_s': _s(autoDriveMaxTime),
         'tilt_start_deg': tiltStartDeg,
         'tilt_recovered_deg': tiltRecoveredDeg,
         'tilt_recovered_packets': tiltRecoveredPackets,

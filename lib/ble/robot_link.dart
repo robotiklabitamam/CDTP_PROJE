@@ -252,11 +252,17 @@ abstract class RobotLink extends ChangeNotifier {
   }
 
   /// Komut gönderir ve günlüğe yazar. Gönderilemezse hata mesajlı kayıt döner.
-  Future<CommandLogEntry> send(RobotCommand cmd) async {
+  Future<CommandLogEntry> send(RobotCommand cmd) => _send(cmd, auto: false);
+
+  /// Test motorunun otomatik sürüşü (Ö1.2/Ö1.3) için: test kipinde de
+  /// gönderilir ve elle komut sayılmaz.
+  Future<CommandLogEntry> sendAuto(RobotCommand cmd) => _send(cmd, auto: true);
+
+  Future<CommandLogEntry> _send(RobotCommand cmd, {required bool auto}) async {
     final start = now;
     String? err;
     Duration? latency;
-    if (_testMode && cmd != RobotCommand.stop) {
+    if (_testMode && !auto && cmd != RobotCommand.stop) {
       err = 'Test sırasında yalnızca DUR gönderilebilir';
     } else if (!canSend) {
       err = 'Robota bağlı değil';
@@ -264,7 +270,7 @@ abstract class RobotLink extends ChangeNotifier {
       try {
         await doWrite(cmd.encode());
         latency = now - start;
-        if (_testMode) manualCommandUsed = true;
+        if (_testMode && !auto) manualCommandUsed = true;
       } catch (e) {
         err = describeError(e);
       }

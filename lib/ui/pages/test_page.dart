@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
@@ -38,6 +39,64 @@ class _TestPageState extends State<TestPage> {
 
   TestRunner get _runner => widget.runner;
 
+  /// Ö1.1 → Ö1.3 otomatik sırası: sonuç ekranından sonra geri sayım.
+  static const _autoDelay = 5;
+  Timer? _autoTimer;
+  int _countdown = 0;
+  SubTest? _autoNext;
+  String? _countedFor;
+
+  @override
+  void initState() {
+    super.initState();
+    _runner.addListener(_onRunner);
+  }
+
+  @override
+  void dispose() {
+    _runner.removeListener(_onRunner);
+    _autoTimer?.cancel();
+    super.dispose();
+  }
+
+  /// Bir alt test bitince sıradaki otomatik alt testi geri sayımla başlatır.
+  void _onRunner() {
+    final rec = _runner.record;
+    if (_runner.phase != RunPhase.done || rec == null || rec.testId == _countedFor) return;
+    _countedFor = rec.testId;
+    final last = _runner.trace?.task;
+    if (!_runner.autoSequence || last == null || !last.autoSequence) return;
+    final next = _runner.nextSubtest(last.group);
+    if (next == null || !next.autoSequence) return;
+    _autoNext = next;
+    _countdown = _autoDelay;
+    _autoTimer?.cancel();
+    _autoTimer = Timer.periodic(const Duration(seconds: 1), (t) {
+      if (!mounted) return t.cancel();
+      setState(() => _countdown--);
+      if (_countdown > 0) return;
+      t.cancel();
+      _autoTimer = null;
+      _runner.dismissResult();
+      final n = _autoNext!;
+      _autoNext = null;
+      if (_preflight().every((c) => c.$2)) {
+        _start(n);
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Ön kontrol sağlanmadığı için ${n.code} otomatik başlatılmadı.')),
+        );
+      }
+    });
+    setState(() {});
+  }
+
+  void _cancelAuto() {
+    _autoTimer?.cancel();
+    _autoTimer = null;
+    setState(() => _autoNext = null);
+  }
+
   /// Seçili alt test: kullanıcı seçmediyse oturumdaki sıradaki.
   SubTest? get _selected {
     final p = _picked;
@@ -74,6 +133,17 @@ class _TestPageState extends State<TestPage> {
           children: [
             if (phase == RunPhase.done && _runner.result != null) ...[
               _ResultCard(runner: _runner),
+              if (_autoNext != null) ...[
+                const SizedBox(height: 8),
+                Card(
+                  color: YtuColors.goldLight,
+                  child: ListTile(
+                    leading: const Icon(Icons.timer_rounded, color: YtuColors.navy),
+                    title: Text('$_countdown s sonra ${_autoNext!.code} · ${_autoNext!.title} başlıyor'),
+                    trailing: TextButton(onPressed: _cancelAuto, child: const Text('Durdur')),
+                  ),
+                ),
+              ],
               const SizedBox(height: 14),
             ],
             _groupCard(current, enabled: !busy && phase != RunPhase.done),
@@ -267,6 +337,15 @@ class _TestPageState extends State<TestPage> {
           ),
           const SizedBox(height: 4),
           for (final t in _group.subtests) _subtestRow(t, session, current, enabled),
+          if (_group == TestGroup.o1)
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              dense: true,
+              value: _runner.autoSequence,
+              onChanged: (v) => setState(() => _runner.autoSequence = v),
+              title: const Text('Ö1.1 → Ö1.3 otomatik sırayla koşulsun'),
+              subtitle: const Text('Ö1.2 ve Ö1.3\'te robotu uygulama sürer; Ö1.4 elle eğme gerektirir.'),
+            ),
           if (current != null) ...[
             const SizedBox(height: 10),
             Container(
@@ -336,10 +415,9 @@ class _TestPageState extends State<TestPage> {
 
   static String _instructions(SubTest t) => switch (t) {
         SubTest.o1Balance => 'Robotu dengede ve kutuyla bırakın, Testi Başlat\'a basın. 30 s dolunca test biter.',
-        SubTest.o1Forward ||
-        SubTest.o1Backward =>
-          'Testi başlatın, robotu eldivenle ~1 m ${t == SubTest.o1Forward ? 'ileri' : 'geri'} sürün ve durdurun. '
-              '3 s durunca test biter.',
+        SubTest.o1Forward || SubTest.o1Backward =>
+          'Robotun ${t == SubTest.o1Forward ? 'önünde' : 'arkasında'} ~1,5 m boş alan bırakın. Uygulama robotu kendisi '
+              '${t == SubTest.o1Forward ? 'İLERİ' : 'GERİ'} sürer, ~1 m\'de DUR gönderir; robot 3 s durunca test biter.',
         SubTest.o1TiltRecovery => 'Testi başlatın. Robotu ~+10° eğip ~2 s tutun ve bırakın; toparlanınca '
             '~−10° eğip ~2 s tutun ve bırakın. İki yön ölçülünce test biter.',
         _ => 'Testi başlatın, eldivenden ${_cmdName(t)} verin, robot hareketini yapınca eldivenden DUR verin. '
@@ -387,7 +465,8 @@ class _TimerCard extends StatelessWidget {
           progress = (elapsed.inMilliseconds / Thresholds.balanceDuration.inMilliseconds).clamp(0, 1);
           hint = 'Hedef ${Thresholds.balanceDuration.inSeconds} s · süre dolunca test kendiliğinden biter';
         case SubTest.o1Forward || SubTest.o1Backward:
-          hint = 'Robot yol alıp ${Thresholds.guidanceFinalStop.inSeconds} s durunca test kendiliğinden biter';
+          hint = runner.autoDriveStatus ??
+              'Robot yol alıp ${Thresholds.guidanceFinalStop.inSeconds} s durunca test kendiliğinden biter';
         case SubTest.o1TiltRecovery:
           hint = 'İki yönde de toparlanma ölçülünce test kendiliğinden biter';
         case null:

@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'dart:math';
 
+import 'package:clock/clock.dart';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
@@ -17,6 +18,8 @@ import 'test_trace.dart';
 import 'thresholds.dart';
 
 const appVersion = '1.1.0+2';
+
+enum _Drive { off, waiting, sending, driving, stopped }
 
 enum RunPhase {
   idle,
@@ -58,7 +61,7 @@ class TestRunner extends ChangeNotifier {
   TestTrace? _trace;
   TestTrace? get trace => _trace;
 
-  final Stopwatch _sw = Stopwatch();
+  final Stopwatch _sw = clock.stopwatch();
   Duration? _duration;
 
   /// Test süresi: çalışırken canlı, bittikten sonra ölçülen değer.
@@ -178,6 +181,24 @@ class TestRunner extends ChangeNotifier {
   VoidCallback? _visionListener;
   Timer? _ticker;
 
+  // ------------------------------------------------ Otomatik sürüş (Ö1.2/1.3)
+
+  _Drive _drive = _Drive.off;
+  Duration? _driveCmdAt;
+  final List<Map<String, Object?>> _driveLog = [];
+
+  /// Ö1.1 → Ö1.2 → Ö1.3 arka arkaya kendiliğinden koşulsun mu (Test sayfası kullanır).
+  bool autoSequence = true;
+
+  /// Otomatik sürüşün kullanıcıya gösterilecek durumu.
+  String? get autoDriveStatus => switch (_drive) {
+        _Drive.off => null,
+        _Drive.waiting => 'Başlangıç konumu ölçülüyor…',
+        _Drive.sending => 'Komut gönderiliyor…',
+        _Drive.driving => 'Robot sürülüyor · hedef ${Thresholds.autoDriveTargetM.toStringAsFixed(2)} m',
+        _Drive.stopped => 'DUR gönderildi · 3 s durma bekleniyor',
+      };
+
   String? _sessionId;
 
   Future<void> start({
@@ -217,9 +238,8 @@ class TestRunner extends ChangeNotifier {
     _startedAt = DateTime.now().toUtc();
     link.manualCommandUsed = false;
     link.testMode = true;
-    try {
-      await WakelockPlus.enable();
-    } catch (_) {}
+    // Ekran açık tutulur (5.3); eklentinin cevabı beklenmez.
+    _wakelock(true);
 
     final trace = _trace!;
     final vision = camera.vision;
@@ -269,12 +289,17 @@ class TestRunner extends ChangeNotifier {
     };
     vision.addListener(_visionListener!);
 
+    _drive = task.autoDrive ? _Drive.waiting : _Drive.off;
+    _driveCmdAt = null;
+    _driveLog.clear();
     _phase = RunPhase.running;
     _ticker = Timer.periodic(const Duration(milliseconds: 100), (_) => _tick());
     notifyListeners();
   }
 
   void _tick() {
+    if (_phase != RunPhase.running) return;
+    if (_drive != _Drive.off) _driveStep(_sw.elapsed);
     if (_phase != RunPhase.running) return;
     final reason = checkAutoEnd(_trace!, _sw.elapsed);
     if (reason != null) {
@@ -284,17 +309,94 @@ class TestRunner extends ChangeNotifier {
     }
   }
 
+  /// Ö1.2/Ö1.3: başlangıç konumu ölçülünce İLERİ/GERİ gönderir, kameradan
+  /// hedef mesafeye varılınca DUR gönderir. Bitişi değerlendirici belirler
+  /// (robot 3 s durunca).
+  void _driveStep(Duration now) {
+    final trace = _trace!;
+    final link = _link!;
+    final forward = trace.task == SubTest.o1Forward;
+    switch (_drive) {
+      case _Drive.waiting:
+        if (now < Thresholds.autoDriveDelay || !hasBaseline(trace, now)) return;
+        _drive = _Drive.sending;
+        final cmd = forward ? RobotCommand.forward : RobotCommand.backward;
+        link.sendAuto(cmd).then((e) {
+          if (_phase != RunPhase.running || _drive != _Drive.sending) return;
+          _logDrive('command', cmd.label, error: e.error);
+          if (e.error != null) {
+            _drive = _Drive.stopped;
+            finish(EndReason.autoDriveFailed);
+          } else {
+            _driveCmdAt = _sw.elapsed;
+            _drive = _Drive.driving;
+          }
+        });
+      case _Drive.driving:
+        final along = travelledAlongStart(trace, now);
+        final travelled = along == null ? null : (forward ? along : -along);
+        final since = now - _driveCmdAt!;
+        String? why;
+        var failed = false;
+        if (travelled != null && travelled >= Thresholds.autoDriveTargetM) {
+          why = 'target';
+        } else if (since >= Thresholds.autoDriveNoMotion &&
+            (travelled == null || travelled < Thresholds.motionStartDistanceM)) {
+          why = 'no_motion';
+          failed = true;
+        } else if (since >= Thresholds.autoDriveMaxTime) {
+          why = 'max_time';
+        } else if (_robotLostFor(trace, now) > Thresholds.maxMarkerLoss) {
+          why = 'marker_lost';
+        }
+        if (why != null) {
+          _stopDrive(why, travelled);
+          if (failed) finish(EndReason.autoDriveFailed);
+        }
+      case _Drive.off || _Drive.sending || _Drive.stopped:
+        break;
+    }
+  }
+
+  Duration _robotLostFor(TestTrace trace, Duration now) {
+    for (final s in trace.poses.reversed) {
+      if (s.robotVisible) return now - s.t;
+    }
+    return now;
+  }
+
+  Future<void> _stopDrive(String why, [double? travelled]) async {
+    _drive = _Drive.stopped;
+    final e = await _link!.sendAuto(RobotCommand.stop);
+    _logDrive('stop', why, travelled: travelled, error: e.error);
+  }
+
+  void _logDrive(String type, String detail, {double? travelled, String? error}) {
+    _driveLog.add({
+      't': secondsOf(_sw.elapsed),
+      'type': type,
+      'detail': detail,
+      if (travelled != null) 'travelled_m': double.parse(travelled.toStringAsFixed(4)),
+      'error': ?error,
+    });
+  }
+
   /// Testi bitirir, değerlendirir ve kaydı yazar.
   Future<void> finish([EndReason reason = EndReason.manual]) async {
     if (_phase != RunPhase.running) return;
     _phase = RunPhase.saving;
     _sw.stop();
+    // Otomatik sürüş sürüyorsa önce robotu durdur.
+    if (_drive == _Drive.sending || _drive == _Drive.driving) {
+      await _stopDrive('test_end');
+    }
     final duration = _sw.elapsed;
     _duration = duration;
     _endReason = reason;
     _ticker?.cancel();
+    // Aboneliklerin iptali beklenmez (yayın akışlarında iptal geleceği geç tamamlanabiliyor).
     for (final s in _subs) {
-      await s.cancel();
+      unawaited(s.cancel());
     }
     _subs.clear();
     final link = _link!, camera = _camera!;
@@ -305,9 +407,7 @@ class TestRunner extends ChangeNotifier {
     notifyListeners();
 
     final video = await camera.stopRecording();
-    try {
-      await WakelockPlus.disable();
-    } catch (_) {}
+    _wakelock(false);
 
     final trace = _trace!;
     var eval = evaluate(trace, duration);
@@ -374,6 +474,7 @@ class TestRunner extends ChangeNotifier {
         'lost_packets': link.lostPackets,
       },
       'manual_command_used': manual,
+      'auto_drive': trace.task.autoDrive ? {'log': [..._driveLog]} : null,
       'ble_outages': outages,
       'counts': {
         'frames': trace.poses.length,
@@ -412,6 +513,13 @@ class TestRunner extends ChangeNotifier {
     await reloadRecords();
     _phase = RunPhase.done;
     notifyListeners();
+  }
+
+  /// Eklenti yoksa (test, masaüstü) hata senkron da gelebilir; ikisi de yutulur.
+  static void _wakelock(bool on) {
+    try {
+      unawaited((on ? WakelockPlus.enable() : WakelockPlus.disable()).catchError((_) {}));
+    } catch (_) {}
   }
 
   /// Sonuç ekranını kapatır (kayıt değişmez, Kayıtlar sekmesinde kalır).
