@@ -8,23 +8,29 @@ Tam spesifikasyon: [`uygulama.md`](uygulama.md).
 | Sekme | Şu an |
 |---|---|
 | Kontrol | BLE tarama/bağlantı, yön tuşları ve DUR, komut olayları. Test sürerken yalnızca DUR gönderilebilir. |
-| Test | **A · Statik Denge** ve **B · Robot Yönlendirmesi** çalışıyor: ön kontrol, video kaydı, canlı sayaç, otomatik bitiş, **otomatik GEÇTİ/KALDI**. C ve E "yakında". |
-| Kayıtlar | Testlerin listesi, video, kriter tablosu, komut/tepki süreleri ve **bütünlük doğrulaması** (✓ / ✗). Düzenleme ve silme yok. |
+| Test | Şartname 8. bölüm: **Ö1** ve **Ö2**'nin 4'er alt testi. Her alt test otomatik **GEÇTİ = 5 / KALDI = 0**; oturum puanı __/20. Ö3 ve Ö5 "yakında".
+| Kayıtlar | **Değerlendirme kayıt formu** (8.1: Ö1…Ö5 × 4 alt test, __/100), oturumlar, video, kriter tablosu, komut/tepki süreleri ve **bütünlük doğrulaması** (✓ / ✗). Düzenleme ve silme yok. |
 | Debug (geçici) | Kamera + ArUco tespiti (DICT_4X4_50, 5 cm; ID 0 robot, 1 ilaç kutusu, 2 şarj istasyonu), **Kalibre Et**, 1 Hz hareket kararı, ham telemetri. |
 
 ## Testler (lib/test_engine)
 
+Şartnamenin 8. bölümündeki ölçütler; her ölçüt dört adet 5 puanlık ikili alt testtir (ara puan yok).
 Değerlendiriciler saf Dart'tır (`evaluators.dart`), eşiklerin hepsi `thresholds.dart`'tadır ve rapora da yazılır.
 
+**Oturum:** Bir ölçütün dört alt testi bir oturumdur. Oturumda her alt test bir kez koşulur; tekrar için "Yeni Oturum" açılır (eski kayıtlar silinmez, formda her ölçütün son oturumu, puanda alt testin ilk denemesi sayılır).
+
 **Ön kontrol** (hepsi sağlanmadan "Testi Başlat" pasif): BLE bağlı ve telemetri taze, robot (ID 0) ve kutu (ID 1) marker'ı görüntüde, kalibrasyon yapılmış, zemin düzlemi kestirilmiş.
+Bütün alt testlerde: kutu düşerse (5 cm kayma ya da robot görünürken 1 s+ görünmeme) ve |eğim| > 45° (düşme) olursa alt test kalır.
 
-**A · Statik Denge** — 30 s dolunca kendiliğinden biter. GEÇTİ için hepsi:
-süre ≥ 30 s (±2 s) · robot marker'ı en fazla 1 s kaybolur · başlangıçtan yer değiştirme < 10 cm · |eğim| < 15° · kutu robot üzerinde.
-Düşme (|eğim| > 45°), 1 s'den uzun marker kaybı ya da kutu düşmesi testi hemen bitirir.
+| Alt test | GEÇTİ koşulu (hepsi) | Otomatik bitiş |
+|---|---|---|
+| **Ö1.1** 30 s statik denge | süre ≥ 30 s (±2 s), marker en fazla 1 s kaybolur, yer değiştirme < 10 cm, \|eğim\| < 15° | 30 s dolunca |
+| **Ö1.2** ~1 m ileri + 3 s dur | yön ileri, net mesafe 0,8–1,2 m, sonda ≥ 3 s durma | yol alıp 3 s durunca |
+| **Ö1.3** ~1 m geri + 3 s dur | yön geri, net mesafe 0,8–1,2 m, sonda ≥ 3 s durma | yol alıp 3 s durunca |
+| **Ö1.4** ±10° toparlanma | robot ≥ +7° ve ≥ −7°'ye eğik tutulup bırakılır; **ikisinde de** bırakıldıktan sonra 10 s içinde \|eğim\| ≤ 5° (2 ardışık paket) | iki yön ölçülünce |
+| **Ö2.1–2.4** İLERİ / GERİ / SOLA / SAĞA | komut **eldivenden** ve doğru komut; **2 s içinde fiziksel tepki**; ileri/geri 0,4–0,6 m, dönüş 72–108° doğru yöne; ardından **eldivenden DUR** ve DUR'dan 2 s sonra robot hareketsiz; denge korunur | DUR'dan sonra robot durunca |
 
-**B · Robot Yönlendirmesi** — komut eldivenden gelir; robotun **komut aldıktan sonra** gidip gitmediği ölçülür. GEÇTİ için hepsi:
-en az bir hareket komutu (`CMD_EVENT`) geldi · robot komuttan önce yerinde durdu · **her komuttan sonra 2 s içinde harekete geçti** (komut olayının telefona ulaştığı andan robotun 4 cm / 10° oynadığı ana kadar) · net hareket seçilen yönde (ileri/geri) · net mesafe 0,8–1,2 m · sonda ≥ 3 s durdu · kutu robot üzerinde · düşme yok.
-Robot yol alıp 3 s durunca test kendiliğinden biter (120 s zaman aşımı).
+Notlar: Tepki süresi, `CMD_EVENT`'in telefona ulaştığı andan robotun 4 cm / 10° oynadığı ana kadardır. Ö1.4 eğimi 1 Hz telemetriden ölçülür (±1 s çözünürlük). "Yaklaşık 0,5 m / 90°" toleransı şartnamede yazmadığı için Ö1'deki 1 m ± %20 ile aynı oran seçildi (`thresholds.dart`).
 
 ## Kayıtlar ve değiştirilemezlik (lib/records)
 

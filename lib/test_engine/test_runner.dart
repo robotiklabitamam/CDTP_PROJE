@@ -1,7 +1,10 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'dart:math';
+
 import 'package:flutter/foundation.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
 import '../ble/robot_link.dart';
@@ -13,7 +16,7 @@ import 'evaluators.dart';
 import 'test_trace.dart';
 import 'thresholds.dart';
 
-const appVersion = '1.0.0+1';
+const appVersion = '1.1.0+2';
 
 enum RunPhase {
   idle,
@@ -32,10 +35,17 @@ enum RunPhase {
 /// Test sayfası akışı (uygulama.md 5. bölüm): Testi Başlat → ölçüm toplama →
 /// otomatik ya da elle bitiş → değerlendirme → değiştirilemez kayıt.
 ///
+/// Alt testler oturumlar hâlinde yürütülür: bir oturum bir ölçütün (Ö1, Ö2)
+/// dört alt testidir ve değerlendirme formundaki bir satıra (__/20) karşılık
+/// gelir. Oturumdaki her alt test bir kez koşulur; sonucu kayıttan okunur.
+///
 /// Kamera, BLE ve kayıt katmanlarını birbirine bağlar; değerlendirme saf Dart
 /// [evaluate] fonksiyonundadır.
 class TestRunner extends ChangeNotifier {
-  TestRunner({required Future<RecordStore> Function() store}) : _storeFactory = store;
+  TestRunner({required Future<RecordStore> Function() store}) : _storeFactory = store {
+    _loadSessions();
+    reloadRecords();
+  }
 
   final Future<RecordStore> Function() _storeFactory;
   Future<RecordStore>? _store;
@@ -74,6 +84,88 @@ class TestRunner extends ChangeNotifier {
   /// Kayıtlar sayfası yenilensin diye her yeni kayıtta artar.
   int recordsVersion = 0;
 
+  // --------------------------------------------------------------- Kayıtlar
+
+  List<RecordSummary> _records = const [];
+
+  /// Bütün kayıtlar, en yeni başta.
+  List<RecordSummary> get records => _records;
+
+  String? _recordsError;
+  String? get recordsError => _recordsError;
+
+  Future<void> reloadRecords() async {
+    try {
+      final s = await store;
+      _records = await s.list();
+      _recordsError = null;
+    } catch (e) {
+      _recordsError = 'Kayıtlar okunamadı: $e';
+    }
+    recordsVersion++;
+    notifyListeners();
+  }
+
+  /// Oturumdaki alt testin kaydı (aynı alt test birden fazla koşulduysa ilki).
+  RecordSummary? resultOf(String sessionId, SubTest t) {
+    RecordSummary? found;
+    for (final r in _records) {
+      if (r.sessionId == sessionId && r.subtestId == t.id) found = r; // liste en yeni başta
+    }
+    return found;
+  }
+
+  // ---------------------------------------------------------------- Oturumlar
+
+  static const _sessionPrefix = 'test.session.';
+  final Map<TestGroup, String> _sessions = {};
+  static final _rng = Random();
+
+  /// Ölçütün açık oturumu.
+  String sessionId(TestGroup g) => _sessions[g] ??= _newSessionId(g);
+
+  /// Ölçüt için yeni oturum açar (önceki oturumun kayıtları olduğu gibi kalır).
+  void newSession(TestGroup g) {
+    if (running) return;
+    _sessions[g] = _newSessionId(g);
+    _saveSession(g);
+    notifyListeners();
+  }
+
+  /// Oturumdaki koşulmamış ilk alt test.
+  SubTest? nextSubtest(TestGroup g) {
+    final id = sessionId(g);
+    for (final t in g.subtests) {
+      if (resultOf(id, t) == null) return t;
+    }
+    return null;
+  }
+
+  String _newSessionId(TestGroup g) {
+    final n = DateTime.now();
+    String two(int v) => v.toString().padLeft(2, '0');
+    final suffix = _rng.nextInt(0x10000).toRadixString(16).padLeft(4, '0');
+    return '${g.id}-${n.year}${two(n.month)}${two(n.day)}-${two(n.hour)}${two(n.minute)}-$suffix';
+  }
+
+  Future<void> _loadSessions() async {
+    try {
+      final p = await SharedPreferences.getInstance();
+      for (final g in TestGroup.values) {
+        final v = p.getString('$_sessionPrefix${g.id}');
+        if (v != null && !_sessions.containsKey(g)) _sessions[g] = v;
+      }
+      notifyListeners();
+    } catch (_) {}
+  }
+
+  Future<void> _saveSession(TestGroup g) async {
+    try {
+      final p = await SharedPreferences.getInstance();
+      await p.setString('$_sessionPrefix${g.id}', _sessions[g]!);
+    } catch (_) {}
+  }
+
   RobotLink? _link;
   CameraSession? _camera;
   Duration _linkT0 = Duration.zero;
@@ -86,13 +178,18 @@ class TestRunner extends ChangeNotifier {
   VoidCallback? _visionListener;
   Timer? _ticker;
 
+  String? _sessionId;
+
   Future<void> start({
-    required TestTask task,
-    ExpectedDirection? direction,
+    required SubTest task,
     required RobotLink link,
     required CameraSession camera,
   }) async {
-    if (running || !task.implemented) return;
+    if (running) return;
+    final session = sessionId(task.group);
+    if (resultOf(session, task) != null) return; // oturumda bir kez koşulur
+    _sessionId = session;
+    _saveSession(task.group);
     _phase = RunPhase.starting;
     _result = null;
     _endReason = null;
@@ -111,7 +208,7 @@ class TestRunner extends ChangeNotifier {
     _pressToStart = press.elapsed;
 
     // t0: video kaydı başladığı an (Testi Başlat'a basıştan [_pressToStart] sonra).
-    _trace = TestTrace(task: task, expectedDirection: task == TestTask.guidance ? direction : null);
+    _trace = TestTrace(task: task);
     _link = link;
     _camera = camera;
     _sw.start();
@@ -242,12 +339,17 @@ class TestRunner extends ChangeNotifier {
     ];
     final cal = camera.vision.calibration;
     final report = <String, Object?>{
-      'format': 'cdtp-test-report/1',
+      'format': 'cdtp-test-report/2',
       'app_version': appVersion,
-      'task': trace.task.id,
-      'task_module': trace.task.module,
-      'task_title': trace.task.title,
-      'params': {'expected_direction': trace.expectedDirection?.id},
+      'group': trace.task.group.id,
+      'group_code': trace.task.group.code,
+      'group_title': trace.task.group.title,
+      'subtest': trace.task.no,
+      'subtest_id': trace.task.id,
+      'subtest_title': trace.task.title,
+      'session_id': _sessionId,
+      'points': eval.pass ? pointsPerSubtest : 0,
+      'max_points': pointsPerSubtest,
       'started_at': _startedAt!.toIso8601String(),
       'press_to_start_s': secondsOf(_pressToStart),
       'duration_s': secondsOf(duration),
@@ -304,10 +406,10 @@ class TestRunner extends ChangeNotifier {
         events: events,
         video: video == null ? null : File(video.path),
       );
-      recordsVersion++;
     } catch (e) {
       _error = 'Kayıt yazılamadı: $e';
     }
+    await reloadRecords();
     _phase = RunPhase.done;
     notifyListeners();
   }

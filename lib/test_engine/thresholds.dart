@@ -24,7 +24,7 @@ abstract final class Thresholds {
   /// Düşme: |eğim| bunu aşarsa test hemen KALDI ile biter (°).
   static const fallTiltDeg = 45.0;
 
-  // ------------------------------------------------------------- A: Statik Denge
+  // ------------------------------------------------------- Ö1.1: Statik denge
 
   /// Hedef denge süresi.
   static const balanceDuration = Duration(seconds: 30);
@@ -41,9 +41,9 @@ abstract final class Thresholds {
   /// Yer değiştirme bu pencerenin medyanıyla ölçülür (denge titremesi bastırılır).
   static const balanceMedianWindow = Duration(milliseconds: 400);
 
-  // ------------------------------------------------------ B: Robot Yönlendirmesi
+  // ------------------------------------------- Ö1.2 / Ö1.3: ~1 m ileri / geri
 
-  /// [ŞARTNAME] Net mesafe aralığı (m).
+  /// [ŞARTNAME] Net mesafe aralığı (m), 5.2.
   static const guidanceMinDistanceM = 0.80;
   static const guidanceMaxDistanceM = 1.20;
 
@@ -77,6 +77,40 @@ abstract final class Thresholds {
   /// Otomatik bitiş olmazsa test bu sürede zaman aşımıyla biter.
   static const guidanceTimeout = Duration(seconds: 120);
 
+  // ------------------------------------------------ Ö1.4: ±10° toparlanma
+
+  /// Robot bu eğime (aynı işaretle) getirilmiş sayılır: "yaklaşık 10°" (°).
+  static const tiltStartDeg = 7.0;
+
+  /// |eğim| bunun altına inince dengede sayılır (6.4 statik denge, °).
+  static const tiltRecoveredDeg = 5.0;
+
+  /// Toparlanma, bu kadar ardışık telemetri paketinde |eğim| eşik altında kalınca kabul edilir.
+  static const tiltRecoveredPackets = 2;
+
+  /// [ŞARTNAME] Bırakıldıktan sonra en geç bu sürede toparlanmalı.
+  static const tiltRecoveryMax = Duration(seconds: 10);
+
+  static const tiltTestTimeout = Duration(seconds: 90);
+
+  // ------------------------------------------------- Ö2: eldiven komutları
+
+  /// İleri/geri komutunda "yaklaşık 0,5 m" (Ö1'deki 1 m ± %20 ile aynı oran).
+  static const commandMinDistanceM = 0.40;
+  static const commandMaxDistanceM = 0.60;
+
+  /// Dönüş komutunda "yaklaşık 90°" (± %20).
+  static const commandMinTurnDeg = 72.0;
+  static const commandMaxTurnDeg = 108.0;
+
+  /// DUR'dan [maxReaction] sonra robot bu süre boyunca hareketsiz olmalı.
+  static const afterStopWindow = Duration(seconds: 1);
+
+  /// DUR geldikten sonra robot durmazsa test bu kadar sonra biter.
+  static const afterStopGiveUp = Duration(seconds: 6);
+
+  static const commandTestTimeout = Duration(seconds: 60);
+
   /// Rapora yazılan tüm eşikler.
   static Map<String, Object> toJson() => {
         'duration_tolerance_s': _s(durationTolerance),
@@ -103,6 +137,18 @@ abstract final class Thresholds {
         'motion_start_confirm_frames': motionStartConfirmFrames,
         'guidance_moved_m': guidanceMovedM,
         'guidance_timeout_s': _s(guidanceTimeout),
+        'tilt_start_deg': tiltStartDeg,
+        'tilt_recovered_deg': tiltRecoveredDeg,
+        'tilt_recovered_packets': tiltRecoveredPackets,
+        'tilt_recovery_max_s': _s(tiltRecoveryMax),
+        'tilt_test_timeout_s': _s(tiltTestTimeout),
+        'command_min_distance_m': commandMinDistanceM,
+        'command_max_distance_m': commandMaxDistanceM,
+        'command_min_turn_deg': commandMinTurnDeg,
+        'command_max_turn_deg': commandMaxTurnDeg,
+        'after_stop_window_s': _s(afterStopWindow),
+        'after_stop_give_up_s': _s(afterStopGiveUp),
+        'command_test_timeout_s': _s(commandTestTimeout),
       };
 
   static double _s(Duration d) => d.inMicroseconds / 1e6;

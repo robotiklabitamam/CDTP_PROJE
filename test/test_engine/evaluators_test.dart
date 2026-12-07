@@ -4,20 +4,21 @@ import 'package:cdtp_robot_app/test_engine/evaluators.dart';
 import 'package:cdtp_robot_app/test_engine/test_trace.dart';
 import 'package:flutter_test/flutter_test.dart' hide Evaluation;
 
-/// Sentetik ölçüm dizisi üretir: 15 Hz kare, 1 Hz telemetri.
+/// Sentetik ölçüm dizisi üretir: 15 Hz kare, 1 Hz telemetri (t = 0,5; 1,5; …).
 ///
 /// [pose]: t (s) → (x, y, yaw) ya da null (robot görünmüyor).
 /// [box]: t → kutunun robota göre konumu ya da null (kutu görünmüyor).
+/// [tiltSeq]: verilirse telemetri eğimleri sırayla bunlardır.
 TestTrace synth(
-  TestTask task, {
+  SubTest task, {
   required double seconds,
   required (double, double, double)? Function(double t) pose,
   (double, double)? Function(double t)? box,
   double Function(double t)? tilt,
+  List<double>? tiltSeq,
   List<CommandSample> commands = const [],
-  ExpectedDirection? direction,
 }) {
-  final trace = TestTrace(task: task, expectedDirection: direction, commands: [...commands]);
+  final trace = TestTrace(task: task, commands: [...commands]);
   final frames = (seconds * 15).floor();
   for (var i = 1; i <= frames; i++) {
     final t = i / 15;
@@ -36,10 +37,12 @@ TestTrace synth(
       boxRelY: b == null ? null : b.$2 + jx / 2,
     ));
   }
-  for (var s = 0.5; s <= seconds; s += 1) {
+  final n = tiltSeq?.length ?? seconds.floor();
+  for (var k = 0; k < n; k++) {
+    final s = k + 0.5;
     trace.telemetry.add(TelemetrySample(
       t: _d(s),
-      tiltDeg: (tilt ?? (t) => 3 * math.sin(t / 4))(s),
+      tiltDeg: tiltSeq?[k] ?? (tilt ?? (t) => 3 * math.sin(t / 4))(s),
       charging: false,
       batteryPct: 80,
     ));
@@ -49,40 +52,42 @@ TestTrace synth(
 
 Duration _d(double s) => Duration(microseconds: (s * 1e6).round());
 
-CommandSample cmd(double t, {int code = 0x01, String source = 'glove'}) => CommandSample(
+CommandSample cmd(double t, {int code = 0x01, String source = 'glove', bool applied = true}) => CommandSample(
       t: _d(t),
       code: code,
-      label: 'İLERİ',
+      label: const ['DUR', 'İLERİ', 'GERİ', 'SOLA DÖN', 'SAĞA DÖN'][code],
       source: source,
-      applied: true,
+      applied: applied,
       gloveLatencyMs: source == 'glove' ? 150 : null,
     );
 
 Criterion crit(Evaluation e, String id) => e.criteria.firstWhere((c) => c.id == id);
 
-/// Hasta robotu senaryosu (B): [cmdAt]'ta komut, [delay] sonra [speed] ile
-/// ileri (+y, yaw = 0) [distance] metre gider ve durur.
+String why(Evaluation e) => e.criteria.map((c) => '${c.id}:${c.measured}').join(', ');
+
+/// [start]'ta [speed] ile ileri (+y, yaw = 0) [distance] metre gidip durur.
 (double, double, double) Function(double) drive({
-  double cmdAt = 2,
-  double delay = 0.5,
+  double start = 2.5,
   double distance = 1.0,
   double speed = 0.25,
   double sign = 1,
-}) {
-  final start = cmdAt + delay;
-  return (t) {
-    final moved = t < start ? 0.0 : math.min(distance, (t - start) * speed);
-    return (0.0, 1.0 + sign * moved, 0.0);
-  };
-}
+}) =>
+    (t) {
+      final moved = t < start ? 0.0 : math.min(distance, (t - start) * speed);
+      return (0.0, 1.0 + sign * moved, 0.0);
+    };
 
-double stopTime({double cmdAt = 2, double delay = 0.5, double distance = 1.0, double speed = 0.25}) =>
-    cmdAt + delay + distance / speed;
+/// [start]'ta [rate] °/s ile [deg] derece döner (+ = sola) ve durur; merkez biraz kayar.
+(double, double, double) Function(double) turn({double start = 2.5, double deg = 90, double rate = 60}) => (t) {
+      final done = t < start ? 0.0 : math.min(deg.abs(), (t - start) * rate);
+      final a = done * deg.sign * math.pi / 180;
+      return (0.01 * math.sin(a), 1.0, a);
+    };
 
 void main() {
-  group('A · Statik Denge', () {
+  group('Ö1.1 · 30 s statik denge', () {
     TestTrace balance({double seconds = 30, double Function(double)? tilt, double drift = 0}) => synth(
-          TestTask.staticBalance,
+          SubTest.o1Balance,
           seconds: seconds,
           pose: (t) => (drift * t / seconds, 1.2, 0.3),
           tilt: tilt,
@@ -90,7 +95,7 @@ void main() {
 
     test('30 s yerinde duruyor → GEÇTİ', () {
       final e = evaluate(balance(), const Duration(seconds: 30));
-      expect(e.pass, isTrue, reason: e.criteria.map((c) => '${c.id}:${c.measured}').join(', '));
+      expect(e.pass, isTrue, reason: why(e));
       expect(crit(e, 'displacement').value! < 0.02, isTrue);
     });
 
@@ -105,175 +110,245 @@ void main() {
     test('9 cm kayma geçer, 11 cm kayma kalır', () {
       expect(evaluate(balance(drift: 0.09), const Duration(seconds: 30)).pass, isTrue);
       final e = evaluate(balance(drift: 0.11), const Duration(seconds: 30));
-      expect(e.pass, isFalse);
       expect(crit(e, 'displacement').pass, isFalse);
+      expect(e.pass, isFalse);
     });
 
     test('|eğim| 15° ve üstü kalır', () {
       final e = evaluate(balance(tilt: (t) => t > 10 && t < 12 ? -15.5 : 2), const Duration(seconds: 30));
       expect(crit(e, 'tilt').pass, isFalse);
-      expect(e.pass, isFalse);
     });
 
     test('marker 1,5 s kaybolursa kalır; 0,5 s kayıp sorun değil', () {
       TestTrace withGap(double gap) => synth(
-            TestTask.staticBalance,
+            SubTest.o1Balance,
             seconds: 30,
             pose: (t) => t > 10 && t < 10 + gap ? null : (0, 1.2, 0),
           );
       expect(evaluate(withGap(0.5), const Duration(seconds: 30)).pass, isTrue);
-      final e = evaluate(withGap(1.5), const Duration(seconds: 30));
-      expect(crit(e, 'marker_visible').pass, isFalse);
-      expect(checkAutoEnd(withGap(1.5), const Duration(seconds: 12)), isNull); // kayıp kapandı
+      expect(crit(evaluate(withGap(1.5), const Duration(seconds: 30)), 'marker_visible').pass, isFalse);
     });
 
-    test('kutu düşerse kalır (6 cm kayma ya da 1 s+ görünmeme)', () {
-      final slid = synth(TestTask.staticBalance, seconds: 30, pose: (_) => (0, 1.2, 0),
-          box: (t) => t < 15 ? (0, -0.02) : (0.06, -0.02));
-      expect(crit(evaluate(slid, const Duration(seconds: 30)), 'box_on_robot').pass, isFalse);
-
-      final gone = synth(TestTask.staticBalance, seconds: 30, pose: (_) => (0, 1.2, 0),
-          box: (t) => t < 15 ? (0, -0.02) : null);
-      expect(crit(evaluate(gone, const Duration(seconds: 30)), 'box_on_robot').pass, isFalse);
+    test('kutu düşerse kalır (6 cm kayma ya da 1 s+ görünmeme), 3 cm kayma sorun değil', () {
+      TestTrace box((double, double)? Function(double) f) =>
+          synth(SubTest.o1Balance, seconds: 30, pose: (_) => (0, 1.2, 0), box: f);
+      final d = const Duration(seconds: 30);
+      expect(crit(evaluate(box((t) => t < 15 ? (0, -0.02) : (0.06, -0.02)), d), 'box_on_robot').pass, isFalse);
+      final gone = box((t) => t < 15 ? (0, -0.02) : null);
+      expect(crit(evaluate(gone, d), 'box_on_robot').pass, isFalse);
       expect(checkAutoEnd(gone, const Duration(seconds: 17)), EndReason.boxDropped);
-
-      final ok = synth(TestTask.staticBalance, seconds: 30, pose: (_) => (0, 1.2, 0),
-          box: (t) => t < 15 ? (0, -0.02) : (0.03, -0.02));
-      expect(crit(evaluate(ok, const Duration(seconds: 30)), 'box_on_robot').pass, isTrue);
-    });
-
-    test('kutu hiç görülmediyse kalır', () {
-      final none = synth(TestTask.staticBalance, seconds: 30, pose: (_) => (0, 1.2, 0), box: (_) => null);
-      expect(crit(evaluate(none, const Duration(seconds: 30)), 'box_on_robot').pass, isFalse);
+      expect(crit(evaluate(box((t) => t < 15 ? (0, -0.02) : (0.03, -0.02)), d), 'box_on_robot').pass, isTrue);
+      expect(crit(evaluate(box((_) => null), d), 'box_on_robot').pass, isFalse);
     });
 
     test('otomatik bitiş: 30 s dolunca, düşmede ve marker kaybında', () {
       final t = balance();
       expect(checkAutoEnd(t, const Duration(seconds: 29)), isNull);
       expect(checkAutoEnd(t, const Duration(seconds: 30)), EndReason.durationReached);
-
-      final fall = balance(tilt: (t) => t > 5 ? 50 : 0);
-      expect(checkAutoEnd(fall, const Duration(seconds: 7)), EndReason.fall);
-
-      final lost = synth(TestTask.staticBalance, seconds: 12, pose: (t) => t > 10 ? null : (0, 1.2, 0));
+      expect(checkAutoEnd(balance(tilt: (t) => t > 5 ? 50 : 0), const Duration(seconds: 7)), EndReason.fall);
+      final lost = synth(SubTest.o1Balance, seconds: 12, pose: (t) => t > 10 ? null : (0, 1.2, 0));
       expect(checkAutoEnd(lost, const Duration(milliseconds: 10900)), isNull);
       expect(checkAutoEnd(lost, const Duration(milliseconds: 11200)), EndReason.markerLost);
     });
   });
 
-  group('B · Robot Yönlendirmesi', () {
-    TestTrace guidance({
-      double delay = 0.5,
-      double distance = 1.0,
-      double sign = 1,
-      List<CommandSample>? commands,
-      ExpectedDirection direction = ExpectedDirection.forward,
-      double after = 3.5,
-    }) {
-      final end = stopTime(delay: delay, distance: distance) + after;
-      return synth(
-        TestTask.guidance,
-        seconds: end,
-        pose: drive(delay: delay, distance: distance, sign: sign),
-        commands: commands ?? [cmd(2)],
-        direction: direction,
-      );
+  group('Ö1.2 / Ö1.3 · ~1 m ileri / geri + 3 s dur', () {
+    TestTrace move(SubTest task, {double distance = 1.0, double sign = 1, double after = 3.5, List<CommandSample>? cmds}) {
+      final end = 2.5 + distance / 0.25 + after;
+      return synth(task, seconds: end, pose: drive(distance: distance, sign: sign), commands: cmds ?? [cmd(2)]);
     }
 
     Duration endOf(TestTrace t) => t.poses.last.t;
 
-    test('komuttan 0,5 s sonra ileri 1,0 m gidip duruyor → GEÇTİ', () {
-      final t = guidance();
+    test('ileri 1,0 m gidip duruyor → Ö1.2 GEÇTİ', () {
+      final t = move(SubTest.o1Forward);
       final e = evaluate(t, endOf(t));
-      expect(e.pass, isTrue, reason: e.criteria.map((c) => '${c.id}:${c.measured}').join(', '));
-      final r = crit(e, 'reaction').value!;
-      expect(r, greaterThan(0.5));
-      expect(r, lessThan(0.9));
+      expect(e.pass, isTrue, reason: why(e));
       expect(crit(e, 'distance').value!, closeTo(1.0, 0.02));
+    });
+
+    test('geri 1,0 m → Ö1.3 GEÇTİ; ileri giderse Ö1.3 KALDI', () {
+      final back = move(SubTest.o1Backward, sign: -1, cmds: [cmd(2, code: 2)]);
+      expect(evaluate(back, endOf(back)).pass, isTrue, reason: why(evaluate(back, endOf(back))));
+      final wrong = move(SubTest.o1Backward);
+      expect(crit(evaluate(wrong, endOf(wrong)), 'direction').pass, isFalse);
     });
 
     test('mesafe sınırları: 0,79 ve 1,21 kalır; 0,81 ve 1,19 geçer', () {
       for (final (d, ok) in [(0.79, false), (0.81, true), (1.19, true), (1.21, false)]) {
-        final t = guidance(distance: d);
+        final t = move(SubTest.o1Forward, distance: d);
         final e = evaluate(t, endOf(t));
         expect(crit(e, 'distance').pass, ok, reason: '$d m → ${crit(e, 'distance').measured}');
         expect(e.pass, ok);
       }
     });
 
-    test('komuttan sonra 2 s içinde harekete geçmezse kalır', () {
-      final slow = guidance(delay: 2.2);
-      final e = evaluate(slow, endOf(slow));
-      expect(crit(e, 'reaction').pass, isFalse);
-      expect(e.pass, isFalse);
-
-      final ok = guidance(delay: 1.5);
-      expect(crit(evaluate(ok, endOf(ok)), 'reaction').pass, isTrue);
-    });
-
-    test('komut hiç gelmezse kalır', () {
-      final t = guidance(commands: []);
-      final e = evaluate(t, endOf(t));
-      expect(crit(e, 'command_received').pass, isFalse);
-      expect(e.pass, isFalse);
-    });
-
-    test('komut gelmeden önce hareket ederse kalır', () {
-      // Robot 2,5 s'de gitmeye başlıyor ama komut 4 s'de geliyor.
-      final t = guidance(commands: [cmd(4)]);
-      final e = evaluate(t, endOf(t));
-      expect(crit(e, 'no_motion_before_command').pass, isFalse);
-      expect(e.pass, isFalse);
-    });
-
-    test('komuta tepki vermeyen robot: ikinci komutta hareket yok → kalır', () {
-      final t = guidance(commands: [cmd(2), cmd(stopTime() + 1)]);
-      final e = evaluate(t, endOf(t));
-      expect(crit(e, 'reaction').measured, contains('hareket yok'));
-      expect(e.pass, isFalse);
-    });
-
-    test('yanlış yön kalır, geri beklenip geri gidince geçer', () {
-      final wrong = guidance(sign: -1);
-      expect(crit(evaluate(wrong, endOf(wrong)), 'direction').pass, isFalse);
-
-      final back = guidance(sign: -1, direction: ExpectedDirection.backward, commands: [cmd(2, code: 0x02)]);
-      expect(evaluate(back, endOf(back)).pass, isTrue);
-    });
-
     test('sonda 3 s durmadan bitirilirse kalır', () {
-      final t = guidance(after: 1.5);
-      final e = evaluate(t, endOf(t));
-      expect(crit(e, 'final_stop').pass, isFalse);
+      final t = move(SubTest.o1Forward, after: 1.5);
+      expect(crit(evaluate(t, endOf(t)), 'final_stop').pass, isFalse);
     });
 
     test('kutu yolda düşerse kalır', () {
-      final t = synth(
-        TestTask.guidance,
-        seconds: stopTime() + 3.5,
-        pose: drive(),
-        box: (t) => t > 4 ? null : (0, -0.02),
-        commands: [cmd(2)],
-        direction: ExpectedDirection.forward,
-      );
-      final e = evaluate(t, endOf(t));
-      expect(crit(e, 'box_on_robot').pass, isFalse);
+      final t = synth(SubTest.o1Forward, seconds: 10, pose: drive(), box: (t) => t > 4 ? null : (0, -0.02));
+      expect(crit(evaluate(t, endOf(t)), 'box_on_robot').pass, isFalse);
       expect(checkAutoEnd(t, const Duration(milliseconds: 5200)), EndReason.boxDropped);
     });
 
-    test('otomatik bitiş: komut + yol + 3 s durma; öncesinde bitmez', () {
-      final t = guidance(after: 6);
-      final stop = stopTime();
-      expect(checkAutoEnd(t, const Duration(seconds: 1)), isNull); // komut yok
+    test('otomatik bitiş: yol alıp 3 s durunca; öncesinde bitmez', () {
+      final t = move(SubTest.o1Forward, after: 6);
+      const stop = 6.5;
+      expect(checkAutoEnd(t, const Duration(seconds: 2)), isNull); // henüz gitmedi
       expect(checkAutoEnd(t, _d(stop - 0.5)), isNull); // hâlâ gidiyor
       expect(checkAutoEnd(t, _d(stop + 1.5)), isNull); // 3 s dolmadı
       expect(checkAutoEnd(t, _d(stop + 3.3)), EndReason.robotStopped);
     });
+  });
 
-    test('komut geldi ama robot gitmedi: otomatik bitmez, zaman aşımı', () {
-      final t = synth(TestTask.guidance, seconds: 10, pose: (_) => (0, 1, 0), commands: [cmd(2)]);
-      expect(checkAutoEnd(t, const Duration(seconds: 10)), isNull);
-      expect(checkAutoEnd(t, const Duration(seconds: 120)), EndReason.timeout);
+  group('Ö1.4 · ±10° eğimden toparlanma', () {
+    TestTrace tilt(List<num> seq) =>
+        synth(SubTest.o1TiltRecovery, seconds: seq.length.toDouble(), pose: (_) => (0, 1, 0), tiltSeq: [for (final v in seq) v.toDouble()]);
+    Duration endOf(TestTrace t) => _d(t.telemetry.length.toDouble());
+
+    const good = [1.0, 1, 1, 10, 10, 3, 2, 1, 1, 1, -10, -9, -2, 1, 0, 0, 0];
+
+    test('+10° ve −10°, ikisi de ~1 s içinde toparlanıyor → GEÇTİ', () {
+      final t = tilt(good);
+      final e = evaluate(t, endOf(t));
+      expect(e.pass, isTrue, reason: why(e));
+      expect(crit(e, 'recovery_plus').value, closeTo(1.0, 0.01));
+      expect(crit(e, 'recovery_minus').value, closeTo(1.0, 0.01));
+    });
+
+    test('toparlanma 10 s\'den uzun sürerse kalır', () {
+      final seq = [1.0, 10, 10, for (var i = 0; i < 11; i++) 6, 2, 2, -10, -10, 1, 1];
+      final e = evaluate(tilt(seq), _d(seq.length.toDouble()));
+      expect(crit(e, 'recovery_plus').pass, isFalse, reason: crit(e, 'recovery_plus').measured);
+      expect(crit(e, 'recovery_minus').pass, isTrue);
+      expect(e.pass, isFalse);
+    });
+
+    test('yalnız bir yön yapıldıysa kalır (her iki yön birlikte sağlanmalı)', () {
+      final e = evaluate(tilt([1, 10, 10, 2, 1, 1, 1]), _d(7));
+      expect(crit(e, 'recovery_plus').pass, isTrue);
+      expect(crit(e, 'recovery_minus').pass, isFalse);
+      expect(e.pass, isFalse);
+    });
+
+    test('toparlanırken karşı yöne aşma yeni deneme sayılmaz', () {
+      final t = tilt([1, 10, 10, -8, 2, 1, 1, 1, -10, -10, 1, 1, 0]);
+      final a = tiltAttempts(t, endOf(t));
+      expect(a[-1]!.release, _d(9.5));
+      expect(evaluate(t, endOf(t)).pass, isTrue);
+    });
+
+    test('düşerse kalır ve test hemen biter', () {
+      final t = tilt([1, 10, 10, 30, 60]);
+      expect(evaluate(t, endOf(t)).pass, isFalse);
+      expect(checkAutoEnd(t, endOf(t)), EndReason.fall);
+    });
+
+    test('otomatik bitiş: iki yön ölçülünce', () {
+      final t = tilt(good);
+      final partial = tilt(good.sublist(0, 11));
+      expect(checkAutoEnd(partial, _d(11)), isNull);
+      expect(checkAutoEnd(t, endOf(t)), EndReason.recovered);
+    });
+  });
+
+  group('Ö2 · eldiven komutları', () {
+    /// Komut 2 s'de, hareket [reaction] sonra başlar, DUR hareket bitince + 0,3 s.
+    TestTrace glove(
+      SubTest task, {
+      double reaction = 0.5,
+      double distance = 0.5,
+      double deg = 90,
+      double after = 3.5,
+      String source = 'glove',
+      String stopSource = 'glove',
+      bool sendStop = true,
+      int? code,
+      bool keepMoving = false,
+    }) {
+      final want = code ?? task.commandCode!;
+      final start = 2 + reaction;
+      final isTurn = want == 3 || want == 4;
+      final moveEnd = start + (isTurn ? deg.abs() / 60 : distance / 0.25);
+      final pose = isTurn
+          ? turn(start: start, deg: want == 3 ? deg : -deg)
+          : drive(start: start, distance: keepMoving ? 5 : distance, sign: want == 2 ? -1 : 1);
+      return synth(
+        task,
+        seconds: moveEnd + 0.3 + after,
+        pose: pose,
+        commands: [
+          cmd(2, code: want, source: source),
+          if (sendStop) cmd(moveEnd + 0.3, code: 0, source: stopSource),
+        ],
+      );
+    }
+
+    Duration endOf(TestTrace t) => t.poses.last.t;
+
+    test('dört komut da doğru yapılınca GEÇTİ', () {
+      for (final task in [SubTest.o2Forward, SubTest.o2Backward, SubTest.o2Left, SubTest.o2Right]) {
+        final t = glove(task);
+        final e = evaluate(t, endOf(t));
+        expect(e.pass, isTrue, reason: '${task.id}: ${why(e)}');
+      }
+    });
+
+    test('komut telefondan geldiyse ya da yanlış komutsa kalır', () {
+      final phone = glove(SubTest.o2Forward, source: 'phone');
+      expect(crit(evaluate(phone, endOf(phone)), 'command').pass, isFalse);
+      final wrong = glove(SubTest.o2Forward, code: 2);
+      expect(crit(evaluate(wrong, endOf(wrong)), 'command').pass, isFalse);
+    });
+
+    test('tepki 2 s\'yi geçerse kalır', () {
+      final slow = glove(SubTest.o2Left, reaction: 2.3);
+      final e = evaluate(slow, endOf(slow));
+      expect(crit(e, 'reaction').pass, isFalse, reason: crit(e, 'reaction').measured);
+      final ok = glove(SubTest.o2Left, reaction: 1.4);
+      expect(crit(evaluate(ok, endOf(ok)), 'reaction').pass, isTrue);
+    });
+
+    test('~0,5 m: 0,39 ve 0,61 kalır; 0,41 ve 0,59 geçer', () {
+      for (final (d, ok) in [(0.39, false), (0.41, true), (0.59, true), (0.61, false)]) {
+        final t = glove(SubTest.o2Forward, distance: d);
+        final e = evaluate(t, endOf(t));
+        expect(crit(e, 'amount').pass, ok, reason: '$d → ${crit(e, 'amount').measured}');
+      }
+    });
+
+    test('~90°: 70° ve 110° kalır; 75° ve 105° geçer; ters yön kalır', () {
+      for (final (deg, ok) in [(70.0, false), (75.0, true), (105.0, true), (110.0, false)]) {
+        final t = glove(SubTest.o2Right, deg: deg);
+        final e = evaluate(t, endOf(t));
+        expect(crit(e, 'amount').pass, ok, reason: '$deg → ${crit(e, 'amount').measured}');
+      }
+      final opposite = glove(SubTest.o2Right, code: 3); // sola döndü
+      expect(crit(evaluate(opposite, endOf(opposite)), 'amount').pass, isFalse);
+    });
+
+    test('DUR gelmezse, telefondan gelirse ya da robot durmazsa kalır', () {
+      final none = glove(SubTest.o2Forward, sendStop: false);
+      expect(crit(evaluate(none, endOf(none)), 'stop').pass, isFalse);
+      final phone = glove(SubTest.o2Forward, stopSource: 'phone');
+      expect(crit(evaluate(phone, endOf(phone)), 'stop').pass, isFalse);
+      final runaway = glove(SubTest.o2Forward, keepMoving: true);
+      final e = evaluate(runaway, endOf(runaway));
+      expect(crit(e, 'stop').pass, isFalse);
+      expect(e.pass, isFalse);
+    });
+
+    test('otomatik bitiş: DUR\'dan sonra robot durunca', () {
+      final t = glove(SubTest.o2Forward, after: 5);
+      const stopAt = 2 + 0.5 + 2 + 0.3; // DUR anı
+      expect(checkAutoEnd(t, _d(stopAt + 1)), isNull);
+      expect(checkAutoEnd(t, _d(stopAt + 3.1)), EndReason.robotStopped);
+      final noStop = glove(SubTest.o2Forward, sendStop: false, after: 10);
+      expect(checkAutoEnd(noStop, endOf(noStop)), isNull);
+      expect(checkAutoEnd(noStop, const Duration(seconds: 60)), EndReason.timeout);
     });
   });
 }

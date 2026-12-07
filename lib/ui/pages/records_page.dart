@@ -8,89 +8,261 @@ import '../theme.dart';
 import '../widgets/result_view.dart';
 import '../widgets/ytu_logo.dart';
 
-/// 3. sekme: test kayıtları (uygulama.md 8.3). Kayıtlar yalnızca okunur;
-/// düzenleme, yeniden değerlendirme ya da silme yoktur.
-class RecordsPage extends StatefulWidget {
+/// 3. sekme: test kayıtları (uygulama.md 8.3). Üstte şartname 8.1'deki
+/// değerlendirme kayıt formu (her ölçütün son oturumu), altında oturumlar ve
+/// alt test kayıtları. Kayıtlar yalnızca okunur; düzenleme, yeniden
+/// değerlendirme ya da silme yoktur.
+class RecordsPage extends StatelessWidget {
   const RecordsPage({super.key, required this.runner});
 
   final TestRunner runner;
 
   @override
-  State<RecordsPage> createState() => _RecordsPageState();
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: runner,
+      builder: (context, _) {
+        final records = runner.records;
+        if (records.isEmpty) return _Empty(error: runner.recordsError);
+
+        // Oturumlara göre grupla (en yeni oturum başta).
+        final sessions = <String, List<RecordSummary>>{};
+        final legacy = <RecordSummary>[];
+        for (final r in records) {
+          final id = r.sessionId;
+          if (id == null || r.groupId == null) {
+            legacy.add(r);
+          } else {
+            (sessions[id] ??= []).add(r);
+          }
+        }
+        // Her ölçütün en son oturumu formda gösterilir.
+        final latest = <TestGroup, String>{};
+        for (final e in sessions.entries) {
+          final g = TestGroup.fromId(e.value.first.groupId);
+          if (g != null) latest.putIfAbsent(g, () => e.key);
+        }
+
+        return RefreshIndicator(
+          onRefresh: runner.reloadRecords,
+          child: ListView(
+            padding: const EdgeInsets.all(16),
+            children: [
+              _FormCard(latest: latest, sessions: sessions),
+              const SizedBox(height: 14),
+              for (final e in sessions.entries) ...[
+                _SessionCard(runner: runner, sessionId: e.key, records: e.value),
+                const SizedBox(height: 10),
+              ],
+              if (legacy.isNotEmpty) ...[
+                const Padding(
+                  padding: EdgeInsets.fromLTRB(4, 8, 4, 6),
+                  child: Text('Eski kayıtlar (oturumsuz)',
+                      style: TextStyle(fontWeight: FontWeight.w700, color: YtuColors.textMuted)),
+                ),
+                for (final r in legacy) _RecordTile(runner: runner, record: r),
+              ],
+            ],
+          ),
+        );
+      },
+    );
+  }
 }
 
-class _RecordsPageState extends State<RecordsPage> {
-  List<RecordSummary>? _records;
-  String? _error;
-  int _loadedVersion = -1;
-
-  @override
-  void initState() {
-    super.initState();
-    widget.runner.addListener(_maybeReload);
-    _load();
+/// Oturumdaki alt testin ilk kaydı.
+RecordSummary? _first(List<RecordSummary> records, int no) {
+  RecordSummary? found;
+  for (final r in records) {
+    if (r.subtestNo == no) found = r; // liste en yeni başta
   }
+  return found;
+}
 
-  @override
-  void dispose() {
-    widget.runner.removeListener(_maybeReload);
-    super.dispose();
-  }
+/// Şartname 8.1 değerlendirme kayıt formu: her ölçütün son oturumu.
+class _FormCard extends StatelessWidget {
+  const _FormCard({required this.latest, required this.sessions});
 
-  void _maybeReload() {
-    if (widget.runner.recordsVersion != _loadedVersion) _load();
-  }
-
-  Future<void> _load() async {
-    _loadedVersion = widget.runner.recordsVersion;
-    try {
-      final store = await widget.runner.store;
-      final list = await store.list();
-      if (mounted) setState(() => _records = list);
-    } catch (e) {
-      if (mounted) setState(() => _error = 'Kayıtlar okunamadı: $e');
-    }
-  }
+  final Map<TestGroup, String> latest;
+  final Map<String, List<RecordSummary>> sessions;
 
   @override
   Widget build(BuildContext context) {
-    final records = _records;
-    if (records == null || records.isEmpty) {
-      return _Empty(error: _error);
+    var total = 0;
+    final rows = <TableRow>[
+      const TableRow(children: [
+        _Cell('Ölçüt', header: true),
+        _Cell('1', header: true),
+        _Cell('2', header: true),
+        _Cell('3', header: true),
+        _Cell('4', header: true),
+        _Cell('Toplam', header: true),
+      ]),
+    ];
+    for (final g in TestGroup.values) {
+      final id = latest[g];
+      final recs = id == null ? const <RecordSummary>[] : sessions[id]!;
+      var sum = 0;
+      final cells = <Widget>[_Cell('${g.code} ${g.title.split(' ').first}', bold: true)];
+      for (var no = 1; no <= 4; no++) {
+        final r = _first(recs, no);
+        sum += r?.points ?? 0;
+        cells.add(_Cell(
+          r == null ? '—' : '${r.points}/5',
+          color: r == null ? YtuColors.textMuted : (r.pass ? YtuColors.ok : YtuColors.danger),
+          bold: r != null,
+        ));
+      }
+      total += sum;
+      cells.add(_Cell(id == null ? '__/20' : '$sum/20', bold: true));
+      rows.add(TableRow(children: cells));
     }
-    return RefreshIndicator(
-      onRefresh: _load,
-      child: ListView.separated(
-        padding: const EdgeInsets.all(16),
-        itemCount: records.length,
-        separatorBuilder: (_, _) => const SizedBox(height: 8),
-        itemBuilder: (context, i) {
-          final r = records[i];
-          return Card(
-            child: ListTile(
-              leading: CircleAvatar(
-                backgroundColor: YtuColors.navy,
-                child: Text(r.taskModule, style: const TextStyle(color: YtuColors.gold, fontWeight: FontWeight.w800)),
-              ),
-              title: Text(r.taskTitle, style: const TextStyle(fontWeight: FontWeight.w700)),
-              subtitle: Text(
-                r.error ?? '${_date(r.startedAt)} · ${r.durationS?.toStringAsFixed(1) ?? '?'} s',
-                style: const TextStyle(fontFeatures: tabularFigures),
-              ),
-              trailing: r.report == null
-                  ? const Icon(Icons.error_rounded, color: YtuColors.danger)
-                  : ResultBanner(pass: r.pass, compact: true),
-              onTap: () async {
-                final store = await widget.runner.store;
-                if (!context.mounted) return;
-                Navigator.of(context).push(
-                  MaterialPageRoute<void>(builder: (_) => RecordDetailPage(store: store, record: r)),
-                );
-              },
+    rows.add(TableRow(children: [
+      const _Cell('GENEL', bold: true),
+      const _Cell(''),
+      const _Cell(''),
+      const _Cell(''),
+      const _Cell(''),
+      _Cell('$total/100', bold: true),
+    ]));
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text('Değerlendirme kayıt formu',
+                style: TextStyle(fontWeight: FontWeight.w800, color: YtuColors.navy, fontSize: 16)),
+            const Text('Her ölçütün son oturumu · geçti = 5, kaldı = 0',
+                style: TextStyle(fontSize: 12, color: YtuColors.textMuted)),
+            const SizedBox(height: 10),
+            Table(
+              columnWidths: const {0: FlexColumnWidth(2.2), 5: FlexColumnWidth(1.4)},
+              border: TableBorder.symmetric(inside: BorderSide(color: YtuColors.navy.withValues(alpha: 0.1))),
+              children: rows,
             ),
-          );
-        },
+          ],
+        ),
       ),
+    );
+  }
+}
+
+class _Cell extends StatelessWidget {
+  const _Cell(this.text, {this.header = false, this.bold = false, this.color});
+
+  final String text;
+  final bool header;
+  final bool bold;
+  final Color? color;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.symmetric(vertical: 7, horizontal: 4),
+        child: Text(
+          text,
+          textAlign: TextAlign.center,
+          style: TextStyle(
+            fontSize: 12,
+            fontWeight: header || bold ? FontWeight.w800 : FontWeight.w500,
+            color: color ?? (header ? YtuColors.textMuted : YtuColors.navy),
+            fontFeatures: tabularFigures,
+          ),
+        ),
+      );
+}
+
+/// Bir oturumun dört alt testi ve puanı.
+class _SessionCard extends StatelessWidget {
+  const _SessionCard({required this.runner, required this.sessionId, required this.records});
+
+  final TestRunner runner;
+  final String sessionId;
+  final List<RecordSummary> records;
+
+  @override
+  Widget build(BuildContext context) {
+    final g = TestGroup.fromId(records.first.groupId);
+    var sum = 0;
+    for (var no = 1; no <= 4; no++) {
+      sum += _first(records, no)?.points ?? 0;
+    }
+    final repeats = records.length - {for (final r in records) r.subtestNo}.length;
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(4, 10, 4, 6),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      '${g?.code ?? '?'} · ${g?.title ?? ''}',
+                      style: const TextStyle(fontWeight: FontWeight.w800, color: YtuColors.navy),
+                    ),
+                  ),
+                  Text('$sum/20',
+                      style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 18, color: YtuColors.navy)),
+                ],
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              child: Text(
+                '$sessionId · ${_date(records.last.startedAt)}'
+                '${repeats > 0 ? ' · $repeats tekrar (puana ilk deneme sayılır)' : ''}',
+                style: const TextStyle(fontSize: 11, color: YtuColors.textMuted, fontFeatures: tabularFigures),
+              ),
+            ),
+            for (final r in records.reversed) _RecordTile(runner: runner, record: r, dense: true),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _RecordTile extends StatelessWidget {
+  const _RecordTile({required this.runner, required this.record, this.dense = false});
+
+  final TestRunner runner;
+  final RecordSummary record;
+  final bool dense;
+
+  @override
+  Widget build(BuildContext context) {
+    final r = record;
+    return ListTile(
+      dense: dense,
+      leading: CircleAvatar(
+        radius: dense ? 18 : 20,
+        backgroundColor: YtuColors.navy,
+        child: Text(r.code,
+            style: TextStyle(color: YtuColors.gold, fontWeight: FontWeight.w800, fontSize: dense ? 11 : 13)),
+      ),
+      title: Text(r.title, style: const TextStyle(fontWeight: FontWeight.w700)),
+      subtitle: Text(
+        r.error ?? '${_date(r.startedAt)} · ${r.durationS?.toStringAsFixed(1) ?? '?'} s',
+        style: const TextStyle(fontFeatures: tabularFigures),
+      ),
+      trailing: r.report == null
+          ? const Icon(Icons.error_rounded, color: YtuColors.danger)
+          : Row(mainAxisSize: MainAxisSize.min, children: [
+              ResultBanner(pass: r.pass, compact: true),
+              const SizedBox(width: 6),
+              Text('${r.points}/5', style: const TextStyle(fontWeight: FontWeight.w700)),
+            ]),
+      onTap: () async {
+        final store = await runner.store;
+        if (!context.mounted) return;
+        Navigator.of(context).push(
+          MaterialPageRoute<void>(builder: (_) => RecordDetailPage(store: store, record: r)),
+        );
+      },
     );
   }
 }
@@ -197,7 +369,7 @@ class _RecordDetailPageState extends State<RecordDetailPage> {
     final outages = (report?['ble_outages'] as List?) ?? const [];
 
     return Scaffold(
-      appBar: AppBar(title: Text('${r.taskModule} · ${r.taskTitle}')),
+      appBar: AppBar(title: Text('${r.code} · ${r.title}')),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
@@ -206,7 +378,13 @@ class _RecordDetailPageState extends State<RecordDetailPage> {
           if (_video != null) ...[_player(), const SizedBox(height: 12)],
           if (report != null) ...[
             ResultBanner(pass: r.pass),
-            const SizedBox(height: 10),
+            const SizedBox(height: 6),
+            Text(
+              'Puan ${r.points}/5${r.sessionId == null ? '' : ' · oturum ${r.sessionId}'}',
+              textAlign: TextAlign.center,
+              style: const TextStyle(fontWeight: FontWeight.w800, color: YtuColors.navy),
+            ),
+            const SizedBox(height: 6),
             Text(
               '${_date(r.startedAt)} · ${r.durationS?.toStringAsFixed(1)} s · ${report['end_reason_label']}',
               style: const TextStyle(color: YtuColors.textMuted),

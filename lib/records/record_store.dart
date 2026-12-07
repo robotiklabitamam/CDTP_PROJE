@@ -46,9 +46,21 @@ class RecordSummary {
   final Map<String, dynamic>? report;
   final String? error;
 
-  String get taskTitle => report?['task_title'] as String? ?? '?';
-  String get taskModule => report?['task_module'] as String? ?? '?';
+  /// Ölçüt ("O1"), alt test kimliği ve numarası, oturum. Eski (v1) kayıtlarda null.
+  String? get groupId => report?['group'] as String?;
+  String? get subtestId => report?['subtest_id'] as String?;
+  int? get subtestNo => report?['subtest'] as int?;
+  String? get sessionId => report?['session_id'] as String?;
+
+  String get title => report?['subtest_title'] as String? ?? report?['task_title'] as String? ?? '?';
+
+  /// "Ö1.2" gibi kısa ad.
+  String get code => report?['group_code'] != null
+      ? '${report!['group_code']}.${report!['subtest']}'
+      : report?['task_module'] as String? ?? '?';
+
   bool get pass => report?['result']?['pass'] == true;
+  int get points => pass ? (report?['max_points'] as int? ?? 5) : 0;
   DateTime? get startedAt => DateTime.tryParse(report?['started_at'] as String? ?? '')?.toLocal();
   double? get durationS => (report?['duration_s'] as num?)?.toDouble();
   File? get video => report?['video_file'] == null ? null : File('${dir.path}/${report!['video_file']}');

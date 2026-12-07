@@ -23,7 +23,7 @@ void main() {
     }
   });
 
-  testWidgets('Kayıtlar sayfasında "Test yapılmadı" yazıyor', (tester) async {
+  testWidgets('Kayıtlar sayfasında kayıt yoksa "Test yapılmadı" yazıyor', (tester) async {
     await pumpApp(tester);
     await tester.tap(find.widgetWithText(NavigationDestination, 'Kayıtlar'));
     await tester.pump();
@@ -39,9 +39,12 @@ void main() {
 
     await tester.tap(find.widgetWithText(NavigationDestination, 'Test'));
     await tester.pump();
-    await tester.tap(find.text('B · Robot Yönlendirmesi'));
+    await tester.tap(find.text('Ö2 · Giyilebilir eldivenle komut'));
     await tester.pump();
-    expect(find.text('Beklenen yön'), findsOneWidget);
+    expect(find.text('SOLA DÖN komutu'), findsOneWidget);
+    await tester.tap(find.text('SOLA DÖN komutu'));
+    await tester.pump();
+    expect(find.textContaining('Ö2.3 · Eldivenden SOLA DÖN'), findsOneWidget);
 
     await tester.scrollUntilVisible(find.text('Testi Başlat'), 200);
     await tester.tap(find.text('Testi Başlat'));
@@ -49,11 +52,15 @@ void main() {
     await tester.pump();
   });
 
-  testWidgets('Test: ön kontrol eksikken Testi Başlat pasif, C/E yakında', (tester) async {
+  testWidgets('Test: Ö1 dört alt test, ön kontrol eksikken Testi Başlat pasif', (tester) async {
     await pumpApp(tester);
     await tester.tap(find.widgetWithText(NavigationDestination, 'Test'));
     await tester.pump();
-    expect(find.text('C · Şarj Etme (yakında)'), findsOneWidget);
+    expect(find.text('Ö3 · Otomatik şarj istasyonu (yakında)'), findsOneWidget);
+    for (final t in ['30 s statik denge', '~1 m ileri + 3 s dur', '~1 m geri + 3 s dur', '±10° eğimden toparlanma']) {
+      expect(find.text(t), findsOneWidget);
+    }
+    expect(find.textContaining('0/4 alt test · puan 0/20'), findsOneWidget);
     await tester.scrollUntilVisible(find.text('Kalibrasyon yapıldı'), 200);
     expect(find.text('BLE bağlı ve son 2 s içinde telemetri geldi'), findsOneWidget);
     expect(find.byIcon(Icons.cancel_rounded), findsWidgets);

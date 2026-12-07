@@ -4,30 +4,72 @@
 /// "Testi Başlat" anına (`t0`) göre, telefonun monotonik saatinden.
 library;
 
-enum TestTask {
-  staticBalance('A', 'static_balance', 'Statik Denge',
-      '30 s boyunca yer değiştirme < 10 cm, |eğim| < 15°, kutu robot üzerinde.'),
-  guidance('B', 'guidance', 'Robot Yönlendirmesi',
-      'Komuttan sonra 2 s içinde harekete geçer, seçilen yönde 0,8–1,2 m gider, sonunda ≥ 3 s durur.'),
-  charging('C', 'charging', 'Şarj Etme', 'Robot durduktan sonra en geç 5 s içinde şarj başlamalı.',
-      implemented: false),
-  integrated('E', 'integrated', 'Bütünleşik Görev',
-      'Denge → komutlarla hareket → hedefte bekleme → istasyona yönelme → şarj.',
-      implemented: false);
+/// Şartname 8. bölümdeki ölçütler. Her ölçüt dört adet 5 puanlık alt testten oluşur.
+enum TestGroup {
+  o1('O1', 'Ö1', 'Denge ve temel hareket'),
+  o2('O2', 'Ö2', 'Giyilebilir eldivenle komut'),
+  o3('O3', 'Ö3', 'Otomatik şarj istasyonu', implemented: false),
+  o5('O5', 'Ö5', 'Bütünleşik görev', implemented: false);
 
-  const TestTask(this.module, this.id, this.title, this.criteria, {this.implemented = true});
+  const TestGroup(this.id, this.code, this.title, {this.implemented = true});
 
-  final String module;
+  final String id;
+  final String code;
+  final String title;
+  final bool implemented;
 
-  /// Rapordaki kimlik.
+  List<SubTest> get subtests => [for (final s in SubTest.values) if (s.group == this) s];
+
+  static TestGroup? fromId(String? id) {
+    for (final g in values) {
+      if (g.id == id) return g;
+    }
+    return null;
+  }
+}
+
+/// Alt test: geçti = 5, kaldı = 0 (ara puan yok).
+enum SubTest {
+  o1Balance(TestGroup.o1, 1, 'o1_static_balance', '30 s statik denge',
+      'Robot 30 s dengede kalır: yer değiştirme < 10 cm, |eğim| < 15°, kutu üzerinde.'),
+  o1Forward(TestGroup.o1, 2, 'o1_forward', '~1 m ileri + 3 s dur',
+      'Robot ileri 0,8–1,2 m gider ve en az 3 s durur. Kutu düşmez.'),
+  o1Backward(TestGroup.o1, 3, 'o1_backward', '~1 m geri + 3 s dur',
+      'Robot geri 0,8–1,2 m gider ve en az 3 s durur. Kutu düşmez.'),
+  o1TiltRecovery(TestGroup.o1, 4, 'o1_tilt_recovery', '±10° eğimden toparlanma',
+      'Robot önce ~+10°, sonra ~−10° eğilip bırakılır; her ikisinde de 10 s içinde dengeyi bulur.'),
+  o2Forward(TestGroup.o2, 1, 'o2_forward', 'İLERİ komutu',
+      'Eldivenden İLERİ → 2 s içinde tepki, ~0,5 m ileri, ardından DUR ile durur, denge korunur.'),
+  o2Backward(TestGroup.o2, 2, 'o2_backward', 'GERİ komutu',
+      'Eldivenden GERİ → 2 s içinde tepki, ~0,5 m geri, ardından DUR ile durur, denge korunur.'),
+  o2Left(TestGroup.o2, 3, 'o2_left', 'SOLA DÖN komutu',
+      'Eldivenden SOLA DÖN → 2 s içinde tepki, ~90° sola, ardından DUR ile durur, denge korunur.'),
+  o2Right(TestGroup.o2, 4, 'o2_right', 'SAĞA DÖN komutu',
+      'Eldivenden SAĞA DÖN → 2 s içinde tepki, ~90° sağa, ardından DUR ile durur, denge korunur.');
+
+  const SubTest(this.group, this.no, this.id, this.title, this.criteria);
+
+  final TestGroup group;
+
+  /// Alt test numarası 1–4 (değerlendirme formundaki sütun).
+  final int no;
   final String id;
   final String title;
   final String criteria;
 
-  /// Değerlendiricisi yazıldı mı (C ve E sonraki adımda).
-  final bool implemented;
+  /// "Ö1.2" gibi kısa ad.
+  String get code => '${group.code}.$no';
 
-  static TestTask? fromId(String id) {
+  /// Ö2'de beklenen komut kodu (protokol 3.2).
+  int? get commandCode => switch (this) {
+        o2Forward => 0x01,
+        o2Backward => 0x02,
+        o2Left => 0x03,
+        o2Right => 0x04,
+        _ => null,
+      };
+
+  static SubTest? fromId(String? id) {
     for (final t in values) {
       if (t.id == id) return t;
     }
@@ -35,20 +77,15 @@ enum TestTask {
   }
 }
 
-enum ExpectedDirection {
-  forward('forward', 'İleri'),
-  backward('backward', 'Geri');
-
-  const ExpectedDirection(this.id, this.label);
-  final String id;
-  final String label;
-}
+/// Alt testin puanı (şartname 7: yalnız 5 ya da 0).
+const pointsPerSubtest = 5;
 
 /// Testin neden bittiği.
 enum EndReason {
   manual('manual', 'Testi Bitir ile elle bitirildi'),
   durationReached('duration_reached', 'Süre doldu'),
   robotStopped('robot_stopped', 'Robot hareketten sonra durdu'),
+  recovered('recovered', 'İki yönde de toparlanma ölçüldü'),
   fall('fall', 'Düşme tespit edildi (|eğim| > 45°)'),
   markerLost('marker_lost', 'Robot marker\'ı 1 s\'den uzun görünmedi'),
   boxDropped('box_dropped', 'Kutu düştü'),
@@ -160,7 +197,6 @@ class CommandSample {
 class TestTrace {
   TestTrace({
     required this.task,
-    this.expectedDirection,
     List<PoseSample>? poses,
     List<TelemetrySample>? telemetry,
     List<CommandSample>? commands,
@@ -168,10 +204,7 @@ class TestTrace {
         telemetry = telemetry ?? [],
         commands = commands ?? [];
 
-  final TestTask task;
-
-  /// Yalnızca B için.
-  final ExpectedDirection? expectedDirection;
+  final SubTest task;
 
   final List<PoseSample> poses;
   final List<TelemetrySample> telemetry;

@@ -14,18 +14,13 @@ import '../theme.dart';
 import '../widgets/camera_view.dart';
 import '../widgets/result_view.dart';
 import '../widgets/section_card.dart';
+import '../widgets/status_bar.dart' show formatSigned;
 
-extension TestTaskIcon on TestTask {
-  IconData get icon => switch (this) {
-        TestTask.staticBalance => Icons.accessibility_new_rounded,
-        TestTask.guidance => Icons.alt_route_rounded,
-        TestTask.charging => Icons.ev_station_rounded,
-        TestTask.integrated => Icons.hub_rounded,
-      };
-}
-
-/// 2. sekme: görev seçimi, ön kontrol, kamera, sayaç, Testi Başlat/Bitir ve
-/// sonuç (uygulama.md 5. bölüm). Sonuç ekranında sonucu değiştiren kontrol yoktur.
+/// 2. sekme: ölçüt (Ö1, Ö2) ve alt test seçimi, ön kontrol, kamera, sayaç,
+/// Testi Başlat/Bitir ve sonuç (uygulama.md 5. bölüm, şartname 8. bölüm).
+///
+/// Bir oturum, bir ölçütün dört alt testidir; her alt test bir kez koşulur ve
+/// geçti = 5 / kaldı = 0 olarak kaydedilir. Sonucu değiştiren kontrol yoktur.
 class TestPage extends StatefulWidget {
   const TestPage({super.key, required this.runner, required this.camera, required this.link});
 
@@ -38,10 +33,17 @@ class TestPage extends StatefulWidget {
 }
 
 class _TestPageState extends State<TestPage> {
-  TestTask _task = TestTask.staticBalance;
-  ExpectedDirection _direction = ExpectedDirection.forward;
+  TestGroup _group = TestGroup.o1;
+  SubTest? _picked;
 
   TestRunner get _runner => widget.runner;
+
+  /// Seçili alt test: kullanıcı seçmediyse oturumdaki sıradaki.
+  SubTest? get _selected {
+    final p = _picked;
+    if (p != null && p.group == _group && _runner.resultOf(_runner.sessionId(_group), p) == null) return p;
+    return _runner.nextSubtest(_group);
+  }
 
   /// Ön kontrol koşulları (5.2): (açıklama, sağlandı mı).
   List<(String, bool)> _preflight() {
@@ -49,7 +51,7 @@ class _TestPageState extends State<TestPage> {
     return [
       ('BLE bağlı ve son 2 s içinde telemetri geldi', widget.link.isConnected && !widget.link.isStale),
       ('Kamera açık ve robot marker\'ı (ID 0) görüntüde', widget.camera.isOpen && v.isVisible(VisionConfig.robotId)),
-      ('Kutu marker\'ı (ID 1) görüntüde', v.isVisible(VisionConfig.boxId)),
+      ('İlaç kutusu marker\'ı (ID 1) görüntüde', v.isVisible(VisionConfig.boxId)),
       ('Kalibrasyon yapıldı', v.calibration != null),
       ('Zemin düzlemi kestirildi', v.tracker.plane.plane != null),
     ];
@@ -64,7 +66,8 @@ class _TestPageState extends State<TestPage> {
         final busy = _runner.running;
         final checks = _preflight();
         final ready = checks.every((c) => c.$2);
-        final task = busy || phase == RunPhase.done ? _runner.trace?.task ?? _task : _task;
+        final current = busy || phase == RunPhase.done ? _runner.trace?.task : _selected;
+        if (current != null) _group = current.group;
 
         return ListView(
           padding: const EdgeInsets.all(16),
@@ -73,7 +76,7 @@ class _TestPageState extends State<TestPage> {
               _ResultCard(runner: _runner),
               const SizedBox(height: 14),
             ],
-            _taskCard(task, enabled: !busy),
+            _groupCard(current, enabled: !busy && phase != RunPhase.done),
             const SizedBox(height: 14),
             CameraPreviewBox(
               camera: widget.camera,
@@ -86,12 +89,16 @@ class _TestPageState extends State<TestPage> {
               bottom: _overlay(),
             ),
             const SizedBox(height: 14),
-            _TimerCard(runner: _runner, task: task),
-            if (busy && task == TestTask.guidance) ...[
+            _TimerCard(runner: _runner, task: current),
+            if (busy && current == SubTest.o1TiltRecovery) ...[
+              const SizedBox(height: 14),
+              _TiltCard(runner: _runner, link: widget.link),
+            ],
+            if (busy && current != null && current != SubTest.o1Balance && current != SubTest.o1TiltRecovery) ...[
               const SizedBox(height: 14),
               _CommandsCard(runner: _runner),
             ],
-            if (!busy) ...[
+            if (!busy && phase != RunPhase.done) ...[
               const SizedBox(height: 14),
               _PreflightCard(checks: checks),
             ],
@@ -120,7 +127,7 @@ class _TestPageState extends State<TestPage> {
               children: [
                 Expanded(
                   child: FilledButton.icon(
-                    onPressed: !busy && ready && _task.implemented ? _start : null,
+                    onPressed: !busy && phase != RunPhase.done && ready && current != null ? () => _start(current) : null,
                     icon: const Icon(Icons.play_arrow_rounded),
                     label: const Text('Testi Başlat'),
                   ),
@@ -156,13 +163,34 @@ class _TestPageState extends State<TestPage> {
     );
   }
 
-  Future<void> _start() async {
-    await _runner.start(task: _task, direction: _direction, link: widget.link, camera: widget.camera);
+  Future<void> _start(SubTest t) async {
+    await _runner.start(task: t, link: widget.link, camera: widget.camera);
     final err = _runner.videoError;
     if (err != null && mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('$err\nTest video olmadan sürüyor.')),
       );
+    }
+  }
+
+  Future<void> _confirmNewSession() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text('${_group.code} için yeni oturum'),
+        content: const Text(
+          'Dört alt test yeniden koşulabilir. Önceki oturumun kayıtları silinmez ve '
+          'Kayıtlar sekmesinde olduğu gibi kalır.',
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Vazgeç')),
+          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Yeni Oturum')),
+        ],
+      ),
+    );
+    if (ok == true) {
+      _runner.newSession(_group);
+      setState(() => _picked = null);
     }
   }
 
@@ -173,7 +201,7 @@ class _TestPageState extends State<TestPage> {
     String dist = '—';
     if (_runner.running && trace != null) {
       final m = liveDistanceM(trace);
-      if (m != null) dist = '${(m).toStringAsFixed(2)} m';
+      if (m != null) dist = '${m.toStringAsFixed(2)} m';
     }
     return Wrap(
       spacing: 6,
@@ -186,9 +214,19 @@ class _TestPageState extends State<TestPage> {
     );
   }
 
-  Widget _taskCard(TestTask task, {required bool enabled}) {
+  Widget _groupCard(SubTest? current, {required bool enabled}) {
+    final session = _runner.sessionId(_group);
+    var score = 0;
+    var done = 0;
+    for (final t in _group.subtests) {
+      final r = _runner.resultOf(session, t);
+      if (r != null) {
+        done++;
+        score += r.points;
+      }
+    }
     return SectionCard(
-      title: 'Görev Seçimi',
+      title: 'Ölçüt ve Alt Test',
       icon: Icons.assignment_rounded,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -197,65 +235,123 @@ class _TestPageState extends State<TestPage> {
             spacing: 8,
             runSpacing: 8,
             children: [
-              for (final t in TestTask.values)
+              for (final g in TestGroup.values)
                 ChoiceChip(
-                  selected: t == task,
+                  selected: g == _group,
                   showCheckmark: false,
-                  avatar: Icon(t.icon, size: 18, color: t == task ? Colors.white : YtuColors.navy),
-                  label: Text('${t.module} · ${t.title}${t.implemented ? '' : ' (yakında)'}'),
-                  onSelected: enabled && t.implemented ? (_) => setState(() => _task = t) : null,
+                  label: Text('${g.code} · ${g.title}${g.implemented ? '' : ' (yakında)'}'),
+                  onSelected: enabled && g.implemented
+                      ? (_) => setState(() {
+                            _group = g;
+                            _picked = null;
+                          })
+                      : null,
                 ),
             ],
           ),
           const SizedBox(height: 12),
-          Container(
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(color: YtuColors.goldLight, borderRadius: BorderRadius.circular(12)),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Icon(Icons.flag_rounded, size: 18, color: YtuColors.navy),
-                const SizedBox(width: 8),
-                Expanded(child: Text(task.criteria, style: const TextStyle(fontSize: 13, color: YtuColors.navy))),
-              ],
-            ),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  'Oturum $session\n$done/4 alt test · puan $score/${4 * pointsPerSubtest}',
+                  style: const TextStyle(fontSize: 12, color: YtuColors.textMuted, fontFeatures: tabularFigures),
+                ),
+              ),
+              TextButton.icon(
+                onPressed: enabled ? _confirmNewSession : null,
+                icon: const Icon(Icons.add_rounded, size: 18),
+                label: const Text('Yeni Oturum'),
+              ),
+            ],
           ),
-          if (task == TestTask.guidance) ...[
-            const SizedBox(height: 12),
-            const Text('Beklenen yön', style: TextStyle(fontWeight: FontWeight.w600, color: YtuColors.navy)),
-            const SizedBox(height: 6),
-            SegmentedButton<ExpectedDirection>(
-              segments: const [
-                ButtonSegment(
-                  value: ExpectedDirection.forward,
-                  label: Text('İleri'),
-                  icon: Icon(Icons.arrow_upward_rounded),
-                ),
-                ButtonSegment(
-                  value: ExpectedDirection.backward,
-                  label: Text('Geri'),
-                  icon: Icon(Icons.arrow_downward_rounded),
-                ),
-              ],
-              selected: {_runner.trace?.expectedDirection ?? _direction},
-              onSelectionChanged: enabled ? (s) => setState(() => _direction = s.first) : null,
-              style: SegmentedButton.styleFrom(
-                selectedBackgroundColor: YtuColors.navy,
-                selectedForegroundColor: Colors.white,
-                foregroundColor: YtuColors.navy,
-                side: const BorderSide(color: YtuColors.gold),
+          const SizedBox(height: 4),
+          for (final t in _group.subtests) _subtestRow(t, session, current, enabled),
+          if (current != null) ...[
+            const SizedBox(height: 10),
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(color: YtuColors.goldLight, borderRadius: BorderRadius.circular(12)),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Icon(Icons.flag_rounded, size: 18, color: YtuColors.navy),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      '${current.code} · ${current.criteria}\n${_instructions(current)}',
+                      style: const TextStyle(fontSize: 13, color: YtuColors.navy, height: 1.35),
+                    ),
+                  ),
+                ],
               ),
             ),
-            const SizedBox(height: 8),
+          ] else ...[
+            const SizedBox(height: 10),
             const Text(
-              'Komutlar eldivenden gelir; test sırasında telefondan yalnızca DUR gönderilebilir.',
-              style: TextStyle(fontSize: 12, color: YtuColors.textMuted),
+              'Bu oturumun dört alt testi tamamlandı. Tekrar denemek için Yeni Oturum açın.',
+              style: TextStyle(fontSize: 13, color: YtuColors.textMuted),
             ),
           ],
         ],
       ),
     );
   }
+
+  Widget _subtestRow(SubTest t, String session, SubTest? current, bool enabled) {
+    final r = _runner.resultOf(session, t);
+    final selected = t == current;
+    return InkWell(
+      borderRadius: BorderRadius.circular(10),
+      onTap: enabled && r == null ? () => setState(() => _picked = t) : null,
+      child: Container(
+        margin: const EdgeInsets.symmetric(vertical: 2),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+        decoration: BoxDecoration(
+          color: selected ? YtuColors.navy.withValues(alpha: 0.08) : null,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: selected ? YtuColors.navy : Colors.transparent),
+        ),
+        child: Row(
+          children: [
+            SizedBox(
+              width: 44,
+              child: Text(t.code, style: const TextStyle(fontWeight: FontWeight.w800, color: YtuColors.navy)),
+            ),
+            Expanded(child: Text(t.title, style: const TextStyle(fontSize: 14))),
+            if (r != null)
+              Row(mainAxisSize: MainAxisSize.min, children: [
+                ResultBanner(pass: r.pass, compact: true),
+                const SizedBox(width: 6),
+                Text('${r.points}/$pointsPerSubtest', style: const TextStyle(fontFeatures: tabularFigures)),
+              ])
+            else
+              Text(selected ? 'sıradaki' : 'bekliyor',
+                  style: TextStyle(fontSize: 12, color: selected ? YtuColors.navy : YtuColors.textMuted)),
+          ],
+        ),
+      ),
+    );
+  }
+
+  static String _instructions(SubTest t) => switch (t) {
+        SubTest.o1Balance => 'Robotu dengede ve kutuyla bırakın, Testi Başlat\'a basın. 30 s dolunca test biter.',
+        SubTest.o1Forward ||
+        SubTest.o1Backward =>
+          'Testi başlatın, robotu eldivenle ~1 m ${t == SubTest.o1Forward ? 'ileri' : 'geri'} sürün ve durdurun. '
+              '3 s durunca test biter.',
+        SubTest.o1TiltRecovery => 'Testi başlatın. Robotu ~+10° eğip ~2 s tutun ve bırakın; toparlanınca '
+            '~−10° eğip ~2 s tutun ve bırakın. İki yön ölçülünce test biter.',
+        _ => 'Testi başlatın, eldivenden ${_cmdName(t)} verin, robot hareketini yapınca eldivenden DUR verin. '
+            'Robot durunca test biter.',
+      };
+
+  static String _cmdName(SubTest t) => switch (t) {
+        SubTest.o2Forward => 'İLERİ',
+        SubTest.o2Backward => 'GERİ',
+        SubTest.o2Left => 'SOLA DÖN',
+        _ => 'SAĞA DÖN',
+      };
 }
 
 /// Test sırasında başlangıç konumundan anlık uzaklık (m).
@@ -277,7 +373,7 @@ class _TimerCard extends StatelessWidget {
   const _TimerCard({required this.runner, required this.task});
 
   final TestRunner runner;
-  final TestTask task;
+  final SubTest? task;
 
   @override
   Widget build(BuildContext context) {
@@ -285,11 +381,20 @@ class _TimerCard extends StatelessWidget {
     final running = runner.phase == RunPhase.running;
     String? hint;
     double? progress;
-    if (running && task == TestTask.staticBalance) {
-      progress = (elapsed.inMilliseconds / Thresholds.balanceDuration.inMilliseconds).clamp(0, 1);
-      hint = 'Hedef ${Thresholds.balanceDuration.inSeconds} s · süre dolunca test kendiliğinden biter';
-    } else if (running && task == TestTask.guidance) {
-      hint = 'Robot gidip ${Thresholds.guidanceFinalStop.inSeconds} s durunca test kendiliğinden biter';
+    if (running) {
+      switch (task) {
+        case SubTest.o1Balance:
+          progress = (elapsed.inMilliseconds / Thresholds.balanceDuration.inMilliseconds).clamp(0, 1);
+          hint = 'Hedef ${Thresholds.balanceDuration.inSeconds} s · süre dolunca test kendiliğinden biter';
+        case SubTest.o1Forward || SubTest.o1Backward:
+          hint = 'Robot yol alıp ${Thresholds.guidanceFinalStop.inSeconds} s durunca test kendiliğinden biter';
+        case SubTest.o1TiltRecovery:
+          hint = 'İki yönde de toparlanma ölçülünce test kendiliğinden biter';
+        case null:
+          break;
+        default:
+          hint = 'DUR\'dan sonra robot durunca test kendiliğinden biter';
+      }
     }
     return Card(
       child: Padding(
@@ -332,7 +437,51 @@ class _TimerCard extends StatelessWidget {
   }
 }
 
-/// B sırasında gelen komutlar ve ölçülen tepki süreleri.
+/// Ö1.4 sırasında canlı eğim ve iki yöndeki toparlanma durumu.
+class _TiltCard extends StatelessWidget {
+  const _TiltCard({required this.runner, required this.link});
+
+  final TestRunner runner;
+  final RobotLink link;
+
+  @override
+  Widget build(BuildContext context) {
+    final trace = runner.trace;
+    final attempts = trace == null ? const <int, TiltAttempt>{} : tiltAttempts(trace, runner.elapsed);
+    Widget row(int sign) {
+      final a = attempts[sign];
+      final name = sign > 0 ? '+10°' : '−10°';
+      final String text;
+      final Color color;
+      if (a == null) {
+        text = 'bekleniyor';
+        color = YtuColors.textMuted;
+      } else if (a.pass) {
+        text = 'toparlandı · ${(a.recovery!.inMilliseconds / 1000).toStringAsFixed(1)} s';
+        color = YtuColors.ok;
+      } else {
+        text = a.fell ? 'düştü' : 'toparlanamadı';
+        color = YtuColors.danger;
+      }
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 3),
+        child: Row(children: [
+          SizedBox(width: 50, child: Text(name, style: const TextStyle(fontWeight: FontWeight.w800))),
+          Expanded(child: Text(text, style: TextStyle(color: color, fontWeight: FontWeight.w600))),
+        ]),
+      );
+    }
+
+    return SectionCard(
+      title: 'Toparlanma',
+      subtitle: 'Anlık eğim ${formatSigned(link.tiltDeg)}° (1 Hz telemetri)',
+      icon: Icons.screen_rotation_alt_rounded,
+      child: Column(children: [row(1), row(-1)]),
+    );
+  }
+}
+
+/// Test sırasında gelen komutlar ve ölçülen tepki süreleri.
 class _CommandsCard extends StatelessWidget {
   const _CommandsCard({required this.runner});
 
@@ -435,6 +584,7 @@ class _ResultCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final r = runner.result!;
+    final t = runner.trace?.task;
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(14),
@@ -442,10 +592,15 @@ class _ResultCard extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             ResultBanner(pass: r.pass),
-            const SizedBox(height: 10),
+            const SizedBox(height: 6),
             Text(
-              '${runner.trace?.task.module} · ${runner.trace?.task.title} · '
+              '${t?.code} · ${t?.title} · puan ${r.pass ? pointsPerSubtest : 0}/$pointsPerSubtest',
+              textAlign: TextAlign.center,
+              style: const TextStyle(fontWeight: FontWeight.w800, color: YtuColors.navy),
+            ),
+            Text(
               '${(runner.elapsed.inMilliseconds / 1000).toStringAsFixed(1)} s · ${runner.endReason?.label ?? ''}',
+              textAlign: TextAlign.center,
               style: const TextStyle(fontSize: 13, color: YtuColors.textMuted),
             ),
             const SizedBox(height: 10),
@@ -461,10 +616,10 @@ class _ResultCard extends StatelessWidget {
             if (runner.videoError != null)
               Text(runner.videoError!, style: const TextStyle(fontSize: 12, color: YtuColors.warning)),
             const SizedBox(height: 10),
-            OutlinedButton.icon(
+            FilledButton.icon(
               onPressed: runner.dismissResult,
-              icon: const Icon(Icons.add_rounded),
-              label: const Text('Yeni Test'),
+              icon: const Icon(Icons.skip_next_rounded),
+              label: const Text('Sonraki Alt Test'),
             ),
           ],
         ),

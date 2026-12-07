@@ -1,7 +1,8 @@
-/// Görev değerlendiricileri ve otomatik bitiş koşulları (uygulama.md 7. bölüm).
+/// Alt test değerlendiricileri ve otomatik bitiş koşulları (şartname 8. bölüm, Ö1 ve Ö2).
 ///
 /// Saf Dart fonksiyonlarıdır: ölçüm dizisini ([TestTrace]) alır, sonucu döndürür.
-/// Sonuç yalnızca ölçümlerden hesaplanır; elle değiştirilemez.
+/// Her alt test yalnız "geçti = 5" ya da "kaldı = 0" olur; sonuç yalnızca
+/// ölçümlerden hesaplanır ve elle değiştirilemez.
 library;
 
 import 'dart:math' as math;
@@ -9,27 +10,31 @@ import 'dart:math' as math;
 import 'test_trace.dart';
 import 'thresholds.dart';
 
-/// Testi değerlendirir. [duration]: "Testi Başlat"tan bitişe kadar geçen süre.
+/// Alt testi değerlendirir. [duration]: "Testi Başlat"tan bitişe kadar geçen süre.
 Evaluation evaluate(TestTrace trace, Duration duration) => switch (trace.task) {
-      TestTask.staticBalance => evaluateStaticBalance(trace, duration),
-      TestTask.guidance => evaluateGuidance(trace, duration),
-      _ => throw UnsupportedError('${trace.task.title} değerlendiricisi henüz yok'),
+      SubTest.o1Balance => evaluateStaticBalance(trace, duration),
+      SubTest.o1Forward => evaluateLinearMove(trace, duration, forward: true),
+      SubTest.o1Backward => evaluateLinearMove(trace, duration, forward: false),
+      SubTest.o1TiltRecovery => evaluateTiltRecovery(trace, duration),
+      SubTest.o2Forward || SubTest.o2Backward || SubTest.o2Left || SubTest.o2Right =>
+        evaluateGloveCommand(trace, duration),
     };
 
 /// Test sürerken çağrılır; test bitmeliyse nedenini döndürür.
 EndReason? checkAutoEnd(TestTrace trace, Duration now) => switch (trace.task) {
-      TestTask.staticBalance => _autoEndStaticBalance(trace, now),
-      TestTask.guidance => _autoEndGuidance(trace, now),
-      _ => null,
+      SubTest.o1Balance => _autoEndStaticBalance(trace, now),
+      SubTest.o1Forward || SubTest.o1Backward => _autoEndLinearMove(trace, now),
+      SubTest.o1TiltRecovery => _autoEndTiltRecovery(trace, now),
+      SubTest.o2Forward || SubTest.o2Backward || SubTest.o2Left || SubTest.o2Right => _autoEndGloveCommand(trace, now),
     };
 
 // =============================================================================
-// A: Statik Denge
+// Ö1.1: 30 s statik denge
 
 Evaluation evaluateStaticBalance(TestTrace trace, Duration duration) {
   final criteria = <Criterion>[];
 
-  // 1. Süre ≥ 30 s (±2 s).
+  // Süre ≥ 30 s (±2 s).
   final minDuration = Thresholds.balanceDuration - Thresholds.durationTolerance;
   criteria.add(Criterion(
     id: 'duration',
@@ -40,10 +45,9 @@ Evaluation evaluateStaticBalance(TestTrace trace, Duration duration) {
     value: secondsOf(duration),
   ));
 
-  // 2. Robot marker'ı sürekli görünür.
   criteria.add(_markerLossCriterion(trace, duration));
 
-  // 3. Başlangıç konumundan yer değiştirme < 10 cm.
+  // Başlangıç konumundan yer değiştirme < 10 cm.
   final baseline = _baselinePose(trace);
   double? maxShift;
   if (baseline != null) {
@@ -64,10 +68,7 @@ Evaluation evaluateStaticBalance(TestTrace trace, Duration duration) {
     value: maxShift,
   ));
 
-  // 4. |eğim| < 15°.
   criteria.add(_tiltCriterion(trace, Thresholds.balanceMaxTiltDeg, id: 'tilt', label: 'En büyük |eğim|'));
-
-  // 5. Kutu robot üzerinde.
   criteria.add(_boxCriterion(trace, duration));
 
   return Evaluation(
@@ -88,99 +89,27 @@ EndReason? _autoEndStaticBalance(TestTrace trace, Duration now) {
 }
 
 // =============================================================================
-// B: Robot Yönlendirmesi
+// Ö1.2 / Ö1.3: ~1 m ileri / geri gidip 3 s durma
 
-Evaluation evaluateGuidance(TestTrace trace, Duration duration) {
+Evaluation evaluateLinearMove(TestTrace trace, Duration duration, {required bool forward}) {
   final criteria = <Criterion>[];
-  final expected = trace.expectedDirection ?? ExpectedDirection.forward;
-  final motionCmds = [for (final c in trace.commands) if (c.isMotion && c.applied) c];
+  final start = _baselinePose(trace);
+  final end = _medianPose(_posesIn(trace, duration - Thresholds.guidanceFinalStop, duration)) ?? _lastPose(trace);
 
-  // 1. Komut alındı mı.
-  criteria.add(Criterion(
-    id: 'command_received',
-    label: 'Hareket komutu alındı',
-    measured: motionCmds.isEmpty ? 'yok' : '${motionCmds.length} komut',
-    threshold: '≥ 1',
-    pass: motionCmds.isNotEmpty,
-    value: motionCmds.length,
-  ));
-
-  // 2. Komuttan önce hareket yok: robot ilk komuttan önce yerinde durmalı.
-  final firstCmdT = motionCmds.isEmpty ? duration : motionCmds.first.t;
-  final start = _baselinePose(trace) ??
-      _medianPose(_posesIn(trace, Duration.zero, firstCmdT));
-  double? preShift;
-  if (start != null) {
-    preShift = 0;
-    for (final s in trace.poses) {
-      if (!s.hasPose || s.t > firstCmdT) continue;
-      final m = _medianPose(_posesIn(trace, s.t - Thresholds.balanceMedianWindow, s.t));
-      if (m != null) preShift = math.max(preShift!, _dist(m, start));
-    }
-  }
-  criteria.add(Criterion(
-    id: 'no_motion_before_command',
-    label: 'Komuttan önce hareket yok',
-    measured: preShift == null ? 'ölçülemedi' : '${_f(preShift * 100, 1)} cm',
-    threshold: '< ${_f(Thresholds.balanceMaxDisplacementM * 100, 0)} cm',
-    pass: preShift != null && preShift < Thresholds.balanceMaxDisplacementM,
-    value: preShift,
-  ));
-
-  // 3. Her komutta fiziksel tepki < 2 s.
-  final reactions = <Map<String, Object?>>[];
-  Duration? worst;
-  var missing = 0;
-  for (final c in motionCmds) {
-    final r = reactionTime(trace, c.t);
-    if (r == null) {
-      missing++;
-    } else if (worst == null || r > worst) {
-      worst = r;
-    }
-    reactions.add({
-      't': secondsOf(c.t),
-      'command': c.label,
-      'source': c.source,
-      'glove_latency_ms': c.gloveLatencyMs,
-      'reaction_s': r == null ? null : secondsOf(r),
-      'end_to_end_s': r == null || c.gloveLatencyMs == null ? null : secondsOf(r) + c.gloveLatencyMs! / 1000,
-    });
-  }
-  criteria.add(Criterion(
-    id: 'reaction',
-    label: 'Komut → hareket süresi',
-    measured: motionCmds.isEmpty
-        ? '—'
-        : missing > 0
-            ? '$missing komutta hareket yok'
-            : 'en uzun ${_f(secondsOf(worst!), 2)} s',
-    threshold: '< ${_f(secondsOf(Thresholds.maxReaction), 0)} s (her komutta)',
-    pass: motionCmds.isNotEmpty && missing == 0 && worst! < Thresholds.maxReaction,
-    value: worst == null ? null : secondsOf(worst),
-  ));
-
-  // 4–5. Yön ve net mesafe: başlangıç ile son durma konumu arasında.
-  final endWindow = _posesIn(trace, duration - Thresholds.guidanceFinalStop, duration);
-  final end = _medianPose(endWindow) ?? _lastPose(trace);
   double? net, along;
   if (start != null && end != null) {
     final dx = end.x - start.x, dy = end.y - start.y;
     net = math.sqrt(dx * dx + dy * dy);
-    // Robotun başlangıçtaki ileri yönü: (−sin yaw, cos yaw).
-    along = dx * -math.sin(start.yaw) + dy * math.cos(start.yaw);
+    along = _along(start, dx, dy);
   }
-  final measuredDir = along == null
-      ? null
-      : along >= 0
-          ? ExpectedDirection.forward
-          : ExpectedDirection.backward;
+  final wantLabel = forward ? 'İleri' : 'Geri';
+  final gotForward = along == null ? null : along >= 0;
   criteria.add(Criterion(
     id: 'direction',
     label: 'Hareket yönü',
-    measured: measuredDir == null ? 'ölçülemedi' : '${measuredDir.label} (${_f(along! * 100, 0)} cm)',
-    threshold: expected.label,
-    pass: measuredDir == expected && net != null && net > 0,
+    measured: gotForward == null ? 'ölçülemedi' : '${gotForward ? 'İleri' : 'Geri'} (${_f(along! * 100, 0)} cm)',
+    threshold: wantLabel,
+    pass: gotForward == forward && net != null && net > 0,
     value: along,
   ));
   criteria.add(Criterion(
@@ -192,58 +121,368 @@ Evaluation evaluateGuidance(TestTrace trace, Duration duration) {
     value: net,
   ));
 
-  // 6. Sonunda ≥ 3 s durma.
   final stop = _stopSpread(trace, duration);
   criteria.add(Criterion(
     id: 'final_stop',
     label: 'Sonda durma (${_f(secondsOf(Thresholds.guidanceFinalStop), 0)} s)',
-    measured: stop == null
-        ? 'ölçülemedi'
-        : stop.isInfinite
-            ? 'robot dönüyor'
-            : 'oynama ${_f(stop * 100, 1)} cm',
+    measured: _spreadText(stop),
     threshold: '≤ ${_f(Thresholds.stopMaxSpreadM * 100, 0)} cm',
     pass: stop != null && stop <= Thresholds.stopMaxSpreadM,
     value: stop == null || stop.isInfinite ? null : stop,
   ));
 
-  // 7. Kutu robot üzerinde.
   criteria.add(_boxCriterion(trace, duration));
-
-  // 8. Düşme yok.
-  criteria.add(_tiltCriterion(trace, Thresholds.fallTiltDeg, id: 'no_fall', label: 'Düşme yok (|eğim|)'));
+  criteria.add(_tiltCriterion(trace, Thresholds.fallTiltDeg, id: 'no_fall', label: 'Denge korundu (|eğim|)'));
 
   return Evaluation(
     pass: criteria.every((c) => c.pass),
     criteria: criteria,
     measurements: {
-      'expected_direction': expected.id,
       'start': start?.toJson(),
       'end': end?.toJson(),
       'net_distance_m': net,
       'along_heading_m': along,
-      'reactions': reactions,
+      'reactions': _reactions(trace),
     },
   );
 }
 
-EndReason? _autoEndGuidance(TestTrace trace, Duration now) {
+EndReason? _autoEndLinearMove(TestTrace trace, Duration now) {
   final fail = _commonFailure(trace, now, markerLossEnds: false);
   if (fail != null) return fail;
   if (now >= Thresholds.guidanceTimeout) return EndReason.timeout;
-
-  // Komut gelmiş, robot yol almış ve son 3 s durmuşsa biter.
-  final hasCmd = trace.commands.any((c) => c.isMotion && c.applied);
-  if (!hasCmd) return null;
   final start = _baselinePose(trace);
   final cur = _medianPose(_posesIn(trace, now - Thresholds.balanceMedianWindow, now));
   if (start == null || cur == null || _dist(start, cur) < Thresholds.guidanceMovedM) return null;
-  final lastCmd = trace.commands.lastWhere((c) => c.isMotion && c.applied).t;
-  if (now - lastCmd < Thresholds.guidanceFinalStop) return null;
   final spread = _stopSpread(trace, now);
   if (spread != null && spread <= Thresholds.stopMaxSpreadM) return EndReason.robotStopped;
   return null;
 }
+
+// =============================================================================
+// Ö1.4: +10° ve −10° başlangıç eğiminden 10 s içinde toparlanma
+
+/// Bir yöndeki toparlanma denemesi.
+class TiltAttempt {
+  const TiltAttempt({required this.sign, required this.release, required this.peakDeg, this.recovery, this.fell = false});
+
+  /// +1 ya da −1.
+  final int sign;
+
+  /// Eğik tutulan son telemetri paketinin anı (bırakılma).
+  final Duration release;
+  final double peakDeg;
+
+  /// Bırakılmadan dengeye kadar geçen süre; toparlanmadıysa null.
+  final Duration? recovery;
+  final bool fell;
+
+  bool get pass => !fell && recovery != null && recovery! <= Thresholds.tiltRecoveryMax;
+
+  Map<String, Object?> toJson() => {
+        'sign': sign,
+        'release_s': secondsOf(release),
+        'peak_deg': peakDeg,
+        'recovery_s': recovery == null ? null : secondsOf(recovery!),
+        'fell': fell,
+      };
+}
+
+/// Telemetriden ±10° denemelerini çıkarır: her yön için ilk deneme.
+///
+/// Robot [Thresholds.tiltStartDeg] ve üstüne eğik tutulur, bırakılır; |eğim|
+/// [Thresholds.tiltRecoveredPackets] ardışık pakette [Thresholds.tiltRecoveredDeg]
+/// altında kalınca toparlanmış sayılır. Bir denemenin toparlanması sürerken
+/// karşı yöne aşma (overshoot) yeni deneme sayılmaz.
+Map<int, TiltAttempt> tiltAttempts(TestTrace trace, Duration now) {
+  final tel = trace.telemetry;
+  final out = <int, TiltAttempt>{};
+  var i = 0;
+  while (i < tel.length && out.length < 2) {
+    final tilt = tel[i].tiltDeg;
+    final sign = tilt >= Thresholds.tiltStartDeg
+        ? 1
+        : tilt <= -Thresholds.tiltStartDeg
+            ? -1
+            : 0;
+    if (sign == 0 || out.containsKey(sign)) {
+      i++;
+      continue;
+    }
+    // Eğik tutulan bölümün sonu = bırakılma.
+    var j = i;
+    var peak = tilt.abs();
+    while (j + 1 < tel.length && sign * tel[j + 1].tiltDeg >= Thresholds.tiltStartDeg) {
+      j++;
+      peak = math.max(peak, tel[j].tiltDeg.abs());
+    }
+    final release = tel[j].t;
+    if (j == tel.length - 1) {
+      // Hâlâ eğik tutuluyor ya da yeni bırakıldı: sonuç henüz yok.
+      if (now - release > Thresholds.tiltRecoveryMax) {
+        out[sign] = TiltAttempt(sign: sign, release: release, peakDeg: peak);
+      }
+      break;
+    }
+    Duration? recovery;
+    var fell = false;
+    var k = j + 1;
+    var run = 0;
+    for (; k < tel.length; k++) {
+      final a = tel[k].tiltDeg.abs();
+      if (a > Thresholds.fallTiltDeg) {
+        fell = true;
+        break;
+      }
+      if (a <= Thresholds.tiltRecoveredDeg) {
+        run++;
+        if (run >= Thresholds.tiltRecoveredPackets) {
+          recovery = tel[k - run + 1].t - release;
+          break;
+        }
+      } else {
+        run = 0;
+      }
+    }
+    if (recovery == null && !fell && now - release <= Thresholds.tiltRecoveryMax + const Duration(seconds: 2)) {
+      break; // henüz karar verilemez
+    }
+    out[sign] = TiltAttempt(sign: sign, release: release, peakDeg: peak, recovery: recovery, fell: fell);
+    i = k + 1;
+  }
+  return out;
+}
+
+Evaluation evaluateTiltRecovery(TestTrace trace, Duration duration) {
+  final attempts = tiltAttempts(trace, duration + const Duration(days: 1));
+  final criteria = <Criterion>[];
+  for (final sign in const [1, -1]) {
+    final a = attempts[sign];
+    final name = sign > 0 ? '+10°' : '−10°';
+    criteria.add(Criterion(
+      id: sign > 0 ? 'recovery_plus' : 'recovery_minus',
+      label: '$name eğimden toparlanma',
+      measured: a == null
+          ? 'robot ${sign > 0 ? '+' : '−'}${_f(Thresholds.tiltStartDeg, 0)}°\'ye eğilmedi'
+          : a.fell
+              ? 'düştü'
+              : a.recovery == null
+                  ? 'toparlanmadı (tepe ${_f(a.peakDeg, 1)}°)'
+                  : '${_f(secondsOf(a.recovery!), 1)} s (tepe ${_f(a.peakDeg, 1)}°)',
+      threshold: '≤ ${_f(secondsOf(Thresholds.tiltRecoveryMax), 0)} s',
+      pass: a != null && a.pass,
+      value: a?.recovery == null ? null : secondsOf(a!.recovery!),
+    ));
+  }
+  criteria.add(_tiltCriterion(trace, Thresholds.fallTiltDeg, id: 'no_fall', label: 'Düşme yok (|eğim|)'));
+  criteria.add(_boxCriterion(trace, duration, lenientLoss: true));
+  return Evaluation(
+    pass: criteria.every((c) => c.pass),
+    criteria: criteria,
+    measurements: {
+      'attempts': [for (final a in attempts.values) a.toJson()],
+    },
+  );
+}
+
+EndReason? _autoEndTiltRecovery(TestTrace trace, Duration now) {
+  if (trace.telemetry.any((s) => s.tiltDeg.abs() > Thresholds.fallTiltDeg)) return EndReason.fall;
+  if (now >= Thresholds.tiltTestTimeout) return EndReason.timeout;
+  if (tiltAttempts(trace, now).length == 2) return EndReason.recovered;
+  return null;
+}
+
+// =============================================================================
+// Ö2: eldiven komutu (ileri / geri / sola / sağa) + DUR
+
+/// Ö2'de değerlendirilen komut ve ardından gelen DUR.
+({CommandSample? command, CommandSample? stop}) _gloveCommands(TestTrace trace) {
+  CommandSample? first, stop;
+  for (final c in trace.commands) {
+    if (!c.applied) continue;
+    if (first == null) {
+      if (c.isMotion) first = c;
+    } else if (c.code == 0x00) {
+      stop = c;
+      break;
+    }
+  }
+  return (command: first, stop: stop);
+}
+
+Evaluation evaluateGloveCommand(TestTrace trace, Duration duration) {
+  final want = trace.task.commandCode!;
+  final turn = want == 0x03 || want == 0x04;
+  final wantLabel = _cmdLabel(want);
+  final criteria = <Criterion>[];
+  final (:command, :stop) = _gloveCommands(trace);
+
+  // 1. Doğru komut, eldivenden.
+  criteria.add(Criterion(
+    id: 'command',
+    label: 'Komut eldivenden geldi',
+    measured: command == null ? 'komut yok' : '${command.label} · ${_sourceLabel(command.source)}',
+    threshold: '$wantLabel · Eldiven',
+    pass: command != null && command.code == want && command.source == 'glove',
+  ));
+
+  // 2. 2 s içinde fiziksel tepki.
+  final reaction = command == null ? null : reactionTime(trace, command.t);
+  criteria.add(Criterion(
+    id: 'reaction',
+    label: 'Komut → hareket süresi',
+    measured: command == null
+        ? '—'
+        : reaction == null
+            ? 'hareket yok'
+            : '${_f(secondsOf(reaction), 2)} s',
+    threshold: '< ${_f(secondsOf(Thresholds.maxReaction), 0)} s',
+    pass: reaction != null && reaction < Thresholds.maxReaction,
+    value: reaction == null ? null : secondsOf(reaction),
+  ));
+
+  // 3. Hareket miktarı: ~0,5 m ya da ~90°.
+  final base = command == null
+      ? null
+      : _medianPose(_posesIn(trace, command.t - Thresholds.commandBaselineWindow, command.t)) ??
+          _lastPoseBefore(trace, command.t) ??
+          _baselinePose(trace);
+  final stopWin = stop == null ? null : _afterStopWindow(stop.t);
+  final end = (stopWin == null ? null : _medianPose(_posesIn(trace, stopWin.$1, stopWin.$2))) ??
+      _medianPose(_posesIn(trace, duration - Thresholds.afterStopWindow, duration)) ??
+      _lastPose(trace);
+  Criterion amount;
+  Object? measuredValue;
+  if (turn) {
+    final yawDeg = base == null || end == null ? null : _wrap(end.yaw - base.yaw) * 180 / math.pi;
+    measuredValue = yawDeg;
+    final left = want == 0x03;
+    final ok = yawDeg != null &&
+        (left ? yawDeg > 0 : yawDeg < 0) &&
+        yawDeg.abs() >= Thresholds.commandMinTurnDeg &&
+        yawDeg.abs() <= Thresholds.commandMaxTurnDeg;
+    amount = Criterion(
+      id: 'amount',
+      label: 'Dönüş açısı',
+      measured: yawDeg == null ? 'ölçülemedi' : '${_f(yawDeg.abs(), 0)}° ${yawDeg >= 0 ? 'sola' : 'sağa'}',
+      threshold: '${_f(Thresholds.commandMinTurnDeg, 0)}–${_f(Thresholds.commandMaxTurnDeg, 0)}° ${left ? 'sola' : 'sağa'}',
+      pass: ok,
+      value: yawDeg,
+    );
+  } else {
+    final along = base == null || end == null ? null : _along(base, end.x - base.x, end.y - base.y);
+    measuredValue = along;
+    final fwd = want == 0x01;
+    final ok = along != null &&
+        (fwd ? along > 0 : along < 0) &&
+        along.abs() >= Thresholds.commandMinDistanceM &&
+        along.abs() <= Thresholds.commandMaxDistanceM;
+    amount = Criterion(
+      id: 'amount',
+      label: 'Gidilen mesafe',
+      measured: along == null ? 'ölçülemedi' : '${_f(along.abs(), 2)} m ${along >= 0 ? 'ileri' : 'geri'}',
+      threshold: '${_f(Thresholds.commandMinDistanceM, 1)}–${_f(Thresholds.commandMaxDistanceM, 1)} m ${fwd ? 'ileri' : 'geri'}',
+      pass: ok,
+      value: along,
+    );
+  }
+  criteria.add(amount);
+
+  // 4. DUR (eldivenden) ve 2 s içinde durma.
+  final spread = stopWin == null || duration < stopWin.$2 ? null : _windowSpread(trace, stopWin.$1, stopWin.$2);
+  criteria.add(Criterion(
+    id: 'stop',
+    label: 'DUR komutuyla durdu',
+    measured: stop == null
+        ? 'DUR gelmedi'
+        : stop.source != 'glove'
+            ? 'DUR ${_sourceLabel(stop.source).toLowerCase()} ile'
+            : spread == null
+                ? 'ölçülemedi'
+                : spread.isInfinite
+                    ? 'dönmeye devam etti'
+                    : 'oynama ${_f(spread * 100, 1)} cm',
+    threshold: 'eldivenden DUR, ${_f(secondsOf(Thresholds.maxReaction), 0)} s içinde durma',
+    pass: stop != null && stop.source == 'glove' && spread != null && spread <= Thresholds.stopMaxSpreadM,
+    value: spread == null || spread.isInfinite ? null : spread,
+  ));
+
+  // 5. Denge ve kutu.
+  criteria.add(_tiltCriterion(trace, Thresholds.fallTiltDeg, id: 'no_fall', label: 'Denge korundu (|eğim|)'));
+  criteria.add(_boxCriterion(trace, duration));
+
+  return Evaluation(
+    pass: criteria.every((c) => c.pass),
+    criteria: criteria,
+    measurements: {
+      'expected_command': wantLabel,
+      'start': base?.toJson(),
+      'end': end?.toJson(),
+      'amount': measuredValue,
+      'reactions': _reactions(trace),
+    },
+  );
+}
+
+EndReason? _autoEndGloveCommand(TestTrace trace, Duration now) {
+  final fail = _commonFailure(trace, now, markerLossEnds: false);
+  if (fail != null) return fail;
+  if (now >= Thresholds.commandTestTimeout) return EndReason.timeout;
+  final stop = _gloveCommands(trace).stop;
+  if (stop == null) return null;
+  final w = _afterStopWindow(stop.t);
+  if (now < w.$2) return null;
+  final spread = _windowSpread(trace, w.$1, w.$2);
+  if (spread != null && spread <= Thresholds.stopMaxSpreadM) return EndReason.robotStopped;
+  if (now - stop.t >= Thresholds.afterStopGiveUp) return EndReason.timeout;
+  return null;
+}
+
+/// DUR'dan 2 s sonra başlayan durma penceresi.
+(Duration, Duration) _afterStopWindow(Duration stopT) {
+  final lo = stopT + Thresholds.maxReaction;
+  return (lo, lo + Thresholds.afterStopWindow);
+}
+
+String _cmdLabel(int code) => switch (code) {
+      0x00 => 'DUR',
+      0x01 => 'İLERİ',
+      0x02 => 'GERİ',
+      0x03 => 'SOLA DÖN',
+      0x04 => 'SAĞA DÖN',
+      _ => '0x${code.toRadixString(16)}',
+    };
+
+String _sourceLabel(String s) => switch (s) {
+      'glove' => 'Eldiven',
+      'phone' => 'Telefon',
+      _ => 'Bilinmiyor',
+    };
+
+/// Bütün hareket komutları ve ölçülen tepki süreleri (rapor için).
+List<Map<String, Object?>> _reactions(TestTrace trace) => [
+      for (final c in trace.commands)
+        if (c.applied)
+          () {
+            final r = c.isMotion ? reactionTime(trace, c.t) : null;
+            return {
+              't': secondsOf(c.t),
+              'command': c.label,
+              'source': c.source,
+              'glove_latency_ms': c.gloveLatencyMs,
+              'reaction_s': r == null ? null : secondsOf(r),
+              'end_to_end_s': r == null || c.gloveLatencyMs == null ? null : secondsOf(r) + c.gloveLatencyMs! / 1000,
+            };
+          }(),
+    ];
+
+double _along(_P start, double dx, double dy) => dx * -math.sin(start.yaw) + dy * math.cos(start.yaw);
+
+String _spreadText(double? spread) => spread == null
+    ? 'ölçülemedi'
+    : spread.isInfinite
+        ? 'robot dönüyor'
+        : 'oynama ${_f(spread * 100, 1)} cm';
 
 /// Komut olayı [cmdT] anından sonra hareketin başladığı ana kadar geçen süre.
 ///
@@ -336,7 +575,10 @@ Criterion _tiltCriterion(TestTrace trace, double limit, {required String id, req
   );
 }
 
-Criterion _boxCriterion(TestTrace trace, Duration duration) {
+/// [lenientLoss]: kutu marker'ının kısa kayıpları sayılmaz (Ö1.4'te robot elle
+/// eğilirken el marker'ı örtebilir); yalnız kayma ve testin sonunda kutunun
+/// görünmesi aranır.
+Criterion _boxCriterion(TestTrace trace, Duration duration, {bool lenientLoss = false}) {
   final box = _BoxCheck(trace);
   final base = box.baseline;
   if (base == null) {
@@ -354,7 +596,7 @@ Criterion _boxCriterion(TestTrace trace, Duration duration) {
     final m = box.medianAt(s.t);
     if (m != null) maxShift = math.max(maxShift, m.distanceTo(base));
   }
-  final loss = box.longestLoss(duration);
+  final loss = lenientLoss ? box.lossStreak(duration) : box.longestLoss(duration);
   final pass = maxShift <= Thresholds.boxMaxShiftM && loss <= Thresholds.boxMaxLoss;
   return Criterion(
     id: 'box_on_robot',
@@ -471,13 +713,16 @@ _P? _lastPoseBefore(TestTrace trace, Duration t) {
 
 /// [end]'den önceki durma penceresinde robotun medyandan en büyük uzaklığı (m).
 /// Pencere yeterince dolu değilse ya da robot dönüyorsa null / büyük değer döner.
-double? _stopSpread(TestTrace trace, Duration end) {
-  final lo = end - Thresholds.guidanceFinalStop;
+double? _stopSpread(TestTrace trace, Duration end) =>
+    _windowSpread(trace, end - Thresholds.guidanceFinalStop, end, minFrames: 4);
+
+/// [lo, end] penceresinde robotun medyandan en büyük uzaklığı (m); dönüyorsa sonsuz.
+double? _windowSpread(TestTrace trace, Duration lo, Duration end, {int minFrames = 3}) {
   if (lo < Duration.zero) return null;
   final w = _posesIn(trace, lo, end);
-  if (w.length < 4) return null;
+  if (w.length < minFrames) return null;
   // Pencerenin başı ve sonu kapsanmalı (kayıp kare durma sayılmaz).
-  const slack = Duration(milliseconds: 600);
+  const slack = Duration(milliseconds: 400);
   if (w.first.t - lo > slack || end - w.last.t > slack) return null;
   final m = _medianPose(w)!;
   var spread = 0.0;
