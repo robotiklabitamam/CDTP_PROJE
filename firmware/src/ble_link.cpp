@@ -31,6 +31,10 @@ uint8_t gCmdSeq = 0;
 // Telefondan gelmiş son komut hareket mi (kopmada DUR için).
 bool gPhoneMoving = false;
 
+// Yeniden başlatma zamanı (0 = yok). CMD_EVENT bildirimi gitsin diye gecikmeli.
+uint32_t gRestartAt = 0;
+constexpr uint32_t kRestartDelayMs = 300;
+
 constexpr uint32_t kTelemetryPeriodMs = 1000;
 
 inline void putU16(uint8_t* p, uint16_t v) {
@@ -132,7 +136,11 @@ void onCommand(void (*cb)(uint8_t cmd)) { gCommandCb = cb; }
 
 void notifyCommandEvent(uint8_t cmd, uint8_t source, uint8_t status, uint16_t gloveLatencyMs) {
   if (source == SRC_PHONE && status == ST_APPLIED) {
-    gPhoneMoving = cmd != CMD_STOP;
+    if (isMotionCommand(cmd)) {
+      gPhoneMoving = true;
+    } else if (cmd == CMD_STOP || cmd == CMD_POWER_OFF) {
+      gPhoneMoving = false;
+    }
   } else if (source == SRC_GLOVE && status == ST_APPLIED) {
     gPhoneMoving = false;  // eldiven komutu telefonunkini geçersiz kıldı
   }
@@ -158,9 +166,18 @@ void loop() {
   while (xQueueReceive(gCmdQueue, &cmd, 0) == pdTRUE) {
     if (!isValidCommand(cmd)) {
       notifyCommandEvent(cmd, SRC_PHONE, ST_INVALID);
+    } else if (cmd == CMD_RESTART) {
+      if (gCommandCb != nullptr) gCommandCb(CMD_STOP);  // önce dur
+      notifyCommandEvent(CMD_RESTART, SRC_PHONE, ST_APPLIED);
+      gRestartAt = millis() + kRestartDelayMs;
+      if (gRestartAt == 0) gRestartAt = 1;
     } else if (gCommandCb != nullptr) {
       gCommandCb(cmd);
     }
+  }
+
+  if (gRestartAt != 0 && static_cast<int32_t>(millis() - gRestartAt) >= 0) {
+    ESP.restart();
   }
 
   // Güvenlik: bağlantı koptuysa telefondan gelmiş hareket komutunu iptal et.

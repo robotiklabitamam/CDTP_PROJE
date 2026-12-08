@@ -22,6 +22,7 @@ const char* const kCmdNames[] = {"DUR", "ILERI", "GERI", "SOLA DON", "SAGA DON"}
 
 float gBattery = 100.0f;
 bool gCharging = false;
+bool gMotorsEnabled = true;  // açılışta robot açık
 bool gTiltForced = false;
 int16_t gForcedTilt = 0;
 
@@ -37,14 +38,30 @@ void blink() {
   gLedOffAt = millis() + 120;
 }
 
-const char* cmdName(uint8_t cmd) { return cmd <= ble_link::CMD_RIGHT ? kCmdNames[cmd] : "?"; }
+const char* cmdName(uint8_t cmd) {
+  if (cmd <= ble_link::CMD_RIGHT) return kCmdNames[cmd];
+  if (cmd == ble_link::CMD_POWER_OFF) return "KAPAT";
+  if (cmd == ble_link::CMD_POWER_ON) return "AC";
+  if (cmd == ble_link::CMD_RESTART) return "YENIDEN BASLAT";
+  return "?";
+}
 
 // Telefondan gelen komut (ble_link::loop() içinden, ana döngü bağlamında).
 void onPhoneCommand(uint8_t cmd) {
-  // TODO(robot): motor/denge firmware'ine burada iletilecek.
-  Serial.printf("[telefon] komut %u (%s)\n", cmd, cmdName(cmd));
+  // TODO(robot): motor/denge firmware'ine burada iletilecek. KAPAT'ta
+  // motor sürücüleri devre dışı bırakılıp denge döngüsü durdurulmalı.
+  uint8_t status = ble_link::ST_APPLIED;
+  if (cmd == ble_link::CMD_POWER_OFF) {
+    gMotorsEnabled = false;
+  } else if (cmd == ble_link::CMD_POWER_ON) {
+    gMotorsEnabled = true;
+  } else if (ble_link::isMotionCommand(cmd) && !gMotorsEnabled) {
+    status = ble_link::ST_REJECTED;  // robot kapalı
+  }
+  Serial.printf("[telefon] komut 0x%02x (%s)%s\n", cmd, cmdName(cmd),
+                status == ble_link::ST_REJECTED ? " reddedildi: robot kapali" : "");
   blink();
-  ble_link::notifyCommandEvent(cmd, ble_link::SRC_PHONE, ble_link::ST_APPLIED);
+  ble_link::notifyCommandEvent(cmd, ble_link::SRC_PHONE, status);
 }
 
 void handleLine(const char* s) {
@@ -118,7 +135,7 @@ void loop() {
     gLastTelemetryMs = now;
     uint8_t pct = static_cast<uint8_t>(gBattery);
     uint16_t mv = 6400 + pct * 18;  // 2S Li-ion kabaca
-    ble_link::setTelemetry(pct, gCharging, dummyTilt(now), mv, true, false);
+    ble_link::setTelemetry(pct, gCharging, dummyTilt(now), mv, gMotorsEnabled, false);
   }
 
   if (gLedOffAt != 0 && static_cast<int32_t>(now - gLedOffAt) >= 0) {

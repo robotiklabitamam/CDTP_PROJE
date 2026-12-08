@@ -79,6 +79,55 @@ void main() {
     });
   });
 
+  test('robotu kapat: telemetri kapalı gösterir, hareket reddedilir; aç: yeniden kabul edilir', () {
+    fakeAsync((async) {
+      final link = scanAndConnect(async);
+      expect(link.motorsEnabled, isTrue);
+      link.send(RobotCommand.powerOff);
+      async.elapse(const Duration(milliseconds: 1200));
+      expect(link.commandLog.first.status, CommandStatus.applied);
+      expect(link.motorsEnabled, isFalse);
+      link.send(RobotCommand.forward);
+      async.elapse(const Duration(milliseconds: 200));
+      expect(link.commandLog.first.status, CommandStatus.rejected);
+      link.send(RobotCommand.powerOn);
+      async.elapse(const Duration(milliseconds: 1200));
+      expect(link.motorsEnabled, isTrue);
+      link.send(RobotCommand.forward);
+      async.elapse(const Duration(milliseconds: 200));
+      expect(link.commandLog.first.status, CommandStatus.applied);
+      link.dispose();
+    });
+  });
+
+  test('test kipinde KAPAT gider, AÇ ve YENİDEN BAŞLAT gitmez', () {
+    fakeAsync((async) {
+      final link = scanAndConnect(async)..testMode = true;
+      CommandLogEntry? on, restart, off;
+      link.send(RobotCommand.powerOn).then((e) => on = e);
+      link.send(RobotCommand.restart).then((e) => restart = e);
+      link.send(RobotCommand.powerOff).then((e) => off = e);
+      async.elapse(const Duration(milliseconds: 200));
+      expect(on!.error, isNotNull);
+      expect(restart!.error, isNotNull);
+      expect(off!.error, isNull);
+      link.dispose();
+    });
+  });
+
+  test('yeniden başlat: bağlantı düşer, kendiliğinden geri gelir', () {
+    fakeAsync((async) {
+      final link = scanAndConnect(async);
+      link.send(RobotCommand.restart);
+      async.elapse(const Duration(milliseconds: 200));
+      expect(link.status, LinkStatus.disconnected);
+      async.elapse(const Duration(seconds: 3));
+      expect(link.status, LinkStatus.connected);
+      expect(link.motorsEnabled, isTrue);
+      link.dispose();
+    });
+  });
+
   test('[ŞARTNAME] 2 s telemetri gelmezse kopuk sayılır, kopma kaydedilir ve yeniden bağlanır', () {
     fakeAsync((async) {
       final link = scanAndConnect(async);

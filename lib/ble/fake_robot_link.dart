@@ -31,6 +31,7 @@ class FakeRobotLink extends RobotLink {
   int _cmdSeq = 0;
   int _batteryPct = 78;
   bool _charging = false;
+  bool _motorsEnabled = true;
 
   @override
   bool get canSend => _linked;
@@ -74,18 +75,36 @@ class FakeRobotLink extends RobotLink {
   Future<void> doWrite(List<int> bytes) async {
     await Future<void>.delayed(latency);
     final code = bytes.first;
-    final valid = RobotCommand.fromCode(code) != null;
+    final cmd = RobotCommand.fromCode(code);
     Timer(latency, () {
       if (!_linked) return;
+      final status = switch (cmd) {
+        null => CommandStatus.invalid,
+        final c when c.isMotion && !_motorsEnabled => CommandStatus.rejected,
+        _ => CommandStatus.applied,
+      };
+      if (status == CommandStatus.applied) {
+        if (cmd == RobotCommand.powerOff) _motorsEnabled = false;
+        if (cmd == RobotCommand.powerOn) _motorsEnabled = true;
+      }
       onCmdEventBytes(CmdEventPacket(
         cmdSeq: _cmdSeq = (_cmdSeq + 1) & 0xFF,
         cmdCode: code,
         source: CommandSource.phone,
-        status: valid ? CommandStatus.applied : CommandStatus.invalid,
+        status: status,
         gloveLatencyMs: null,
         robotMs: _robotMs,
       ).encode());
+      if (cmd == RobotCommand.restart) _simulateRestart();
     });
+  }
+
+  /// ESP32 yeniden başlıyormuş gibi: bağlantı düşer, robot açık olarak döner.
+  void _simulateRestart() {
+    _linked = false;
+    _telemetryTimer?.cancel();
+    _motorsEnabled = true;
+    onLinkLost('Robot yeniden başlatılıyor…');
   }
 
   int get _robotMs => 1200000 + now.inMilliseconds;
@@ -104,7 +123,7 @@ class FakeRobotLink extends RobotLink {
       seq: _seq,
       batteryPct: _batteryPct,
       charging: _charging,
-      motorsEnabled: true,
+      motorsEnabled: _motorsEnabled,
       fault: false,
       tiltCdeg: (tilt * 100).round(),
       batteryMv: 6400 + _batteryPct * 18 + _rng.nextInt(20),

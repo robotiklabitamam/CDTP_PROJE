@@ -25,12 +25,26 @@ enum RobotCommand {
   forward(0x01, 'İLERİ'),
   backward(0x02, 'GERİ'),
   left(0x03, 'SOLA DÖN'),
-  right(0x04, 'SAĞA DÖN');
+  right(0x04, 'SAĞA DÖN'),
+
+  /// Robotu kapatır: motorlar ve denge devre dışı, ESP32 ve BLE açık kalır.
+  /// Hareket komutları tekrar açılana kadar reddedilir.
+  powerOff(0x10, 'KAPAT'),
+
+  /// Robotu açar: motorlar ve denge yeniden devreye girer.
+  powerOn(0x11, 'AÇ'),
+
+  /// ESP32'yi yeniden başlatır (karttaki EN/RESET tuşunun yerine).
+  /// BLE bağlantısı düşer, uygulama otomatik yeniden bağlanır.
+  restart(0x12, 'YENİDEN BAŞLAT');
 
   const RobotCommand(this.code, this.label);
 
   final int code;
   final String label;
+
+  /// Robotu hareket ettiren bir komut mu (İLERİ/GERİ/SOLA/SAĞA).
+  bool get isMotion => code >= 0x01 && code <= 0x04;
 
   static RobotCommand? fromCode(int code) {
     for (final c in values) {

@@ -131,4 +131,31 @@ void main() {
     expect(find.text('60 ms'), findsOneWidget);
     expect(find.byIcon(Icons.check_circle_rounded), findsOneWidget);
   });
+
+  testWidgets('Kontrol: Robotu Kapat → durum Kapalı, Robotu Aç görünür', (
+    tester,
+  ) async {
+    await pumpApp(tester);
+    await tester.tap(find.text('Cihaz Ara'));
+    await tester.pump(const Duration(seconds: 2));
+    await tester.tap(find.text('Bağlan'));
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump(const Duration(milliseconds: 100));
+
+    await tester.scrollUntilVisible(find.byKey(const Key('power-toggle')), 200);
+    await tester.ensureVisible(find.byKey(const Key('power-toggle')));
+    await tester.pump();
+    expect(find.text('Açık'), findsOneWidget);
+    await tester.tap(find.text('Robotu Kapat'));
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.pump(const Duration(seconds: 1)); // sonraki telemetri
+    expect(find.text('Kapalı'), findsOneWidget);
+    expect(find.text('Robotu Aç'), findsOneWidget);
+
+    await tester.tap(find.text('Yeniden Başlat'));
+    await tester.pumpAndSettle();
+    expect(find.text('ESP32 yeniden başlatılsın mı?'), findsOneWidget);
+    await tester.tap(find.text('Vazgeç'));
+    await tester.pumpAndSettle();
+  });
 }

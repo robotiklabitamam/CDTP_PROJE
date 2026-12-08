@@ -30,6 +30,10 @@ enum Command : uint8_t {
   CMD_BACKWARD = 0x02,
   CMD_LEFT     = 0x03,
   CMD_RIGHT    = 0x04,
+  // Güç komutları (yalnızca telefondan).
+  CMD_POWER_OFF = 0x10,  // motorlar + denge kapalı, ESP32/BLE açık kalır
+  CMD_POWER_ON  = 0x11,  // motorlar + denge açık
+  CMD_RESTART   = 0x12,  // ESP32'yi yeniden başlatır (modül kendisi yapar)
 };
 
 enum Source : uint8_t { SRC_PHONE = 0, SRC_GLOVE = 1 };
@@ -38,7 +42,10 @@ enum Status : uint8_t { ST_APPLIED = 0, ST_INVALID = 1, ST_REJECTED = 2 };
 
 constexpr uint16_t kLatencyUnknown = 0xFFFF;
 
-inline bool isValidCommand(uint8_t cmd) { return cmd <= CMD_RIGHT; }
+inline bool isMotionCommand(uint8_t cmd) { return cmd >= CMD_FORWARD && cmd <= CMD_RIGHT; }
+inline bool isValidCommand(uint8_t cmd) {
+  return cmd <= CMD_RIGHT || cmd == CMD_POWER_OFF || cmd == CMD_POWER_ON || cmd == CMD_RESTART;
+}
 
 // BLE'yi başlatır ve advertise etmeye başlar.
 void begin(const char* name = "CDTP-ROBOT");
@@ -48,6 +55,11 @@ void setTelemetry(uint8_t batteryPct, bool charging, int16_t tiltCdeg,
                   uint16_t batteryMv, bool motorsEnabled, bool fault);
 
 // Telefondan geçerli bir komut gelince çağrılacak fonksiyon.
+// CMD_POWER_OFF/ON da buraya gelir: robot motorları ve dengeyi kapatıp açar,
+// kapalıyken hareket komutlarını ST_REJECTED ile bildirir ve telemetride
+// motorsEnabled'ı doğru gönderir.
+// CMD_RESTART buraya CMD_STOP olarak gelir (önce dur); ardından modül
+// CMD_EVENT gönderir ve ~300 ms sonra ESP.restart() çağırır.
 // Not: BLE görevinde değil, ble_link::loop() içinden (ana döngü bağlamında)
 // çağrılır; motor koduna doğrudan erişmek güvenlidir.
 // Geçersiz kodlar burada çağrılmaz; modül CMD_EVENT(status=invalid) gönderir.

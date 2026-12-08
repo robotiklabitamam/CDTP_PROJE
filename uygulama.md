@@ -80,7 +80,12 @@ Tüm çok baytlı alanlar **little-endian**'dır. Paketler varsayılan MTU'ya (2
 | `0x02` | GERİ |
 | `0x03` | SOLA DÖN |
 | `0x04` | SAĞA DÖN |
+| `0x10` | KAPAT: motorlar ve denge devre dışı. ESP32 ve BLE açık kalır, telemetri sürer. Kapalıyken hareket komutları `status=rejected` olur |
+| `0x11` | AÇ: motorlar ve denge yeniden devrede. Açılışta robot açıktır |
+| `0x12` | YENİDEN BAŞLAT: `ble_link` önce DUR uygular, `CMD_EVENT` gönderir, ~300 ms sonra `ESP.restart()`. Karttaki BOOT/EN tuşuna basmanın yerine geçer |
 
+- Güç durumu telemetrideki `motors_enabled` bitinden (3.1) okunur. Uygulama durumu tahmin etmez.
+- `0x10`–`0x12` yalnızca telefondan gelir; eldiven bu kodları kullanmaz.
 - Bu tablonun dışındaki değerler ESP32 tarafında yok sayılır ve `CMD_EVENT` ile `status=invalid` bildirilir.
 - **Kod eşlemesi:** Eldiven de robota aynı kodlarla komut gönderir. Böylece iki kaynak tek tabloyu kullanır.
 
@@ -143,7 +148,8 @@ lib/
 **[ŞARTNAME]** Kabul testlerinde telefondan komut gönderilemez.
 
 - Kontrol sekmesindeki butonlar **geliştirme ve deneme** amaçlıdır.
-- **Test kipi:** Test sekmesinde test aktifken Kontrol sekmesindeki hareket butonları **devre dışı** kalır. Yalnızca DUR (acil durum) aktif kalır.
+- **Test kipi:** Test sekmesinde test aktifken Kontrol sekmesindeki hareket butonları **devre dışı** kalır. Yalnızca DUR ve Robotu Kapat (acil durum) aktif kalır; Aç ve Yeniden Başlat devre dışıdır.
+- **Robot Gücü kartı:** Kontrol sekmesinde "Robotu Aç / Robotu Kapat" düğmesi ve onaylı "Yeniden Başlat" düğmesi bulunur (3.2, `0x10`–`0x12`). Durum rozeti telemetrideki `motors_enabled` bitini gösterir.
 - **Kayda yansıma:** Test sırasında telefondan bir komut gönderilirse bu durum rapora `manual_command_used: true` olarak yazılır.
 
 ### 4.4 Süre ölçümleri
@@ -317,6 +323,7 @@ namespace ble_link {
   - `g0` … `g4`: Eldivenden komut gelmiş gibi davranır. Rastgele bir `glove_latency_ms` (50–300) ile `CMD_EVENT` gönderir.
   - `t<sayı>`: Eğimi sabit bir değere zorlar (×100). Örneğin `t1500` = 15°.
 - **Telefon komutları:** Gelen her komut seri porta yazılır, kart LED'i yanıp söner ve `CMD_EVENT(source=0)` gönderilir.
+- **Güç komutları:** KAPAT'ta `motorsEnabled` 0 olur ve hareket komutları `ST_REJECTED` ile bildirilir; AÇ geri açar. YENİDEN BAŞLAT'ı `ble_link` kendisi işler.
 - **Bağlantı kopunca:** Telefondan gelmiş son komut iptal edilir (DUR) ve yeniden advertise başlar.
 - **Loop kuralı:** `loop()` hiç bloklanmaz, `delay()` kullanılmaz, zamanlamalar `millis()` ile yapılır.
 

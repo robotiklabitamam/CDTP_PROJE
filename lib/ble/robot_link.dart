@@ -170,7 +170,7 @@ abstract class RobotLink extends ChangeNotifier {
   /// Robotun bildirdiği her `CMD_EVENT`, telefona ulaştığı anla (4.4).
   Stream<({Duration at, CmdEventPacket event})> get cmdEvents => _cmdEvents.stream;
 
-  /// Test kipinde yalnızca DUR gönderilebilir (uygulama.md 4.3).
+  /// Test kipinde yalnızca DUR ve KAPAT gönderilebilir (uygulama.md 4.3).
   bool _testMode = false;
   bool get testMode => _testMode;
   set testMode(bool v) {
@@ -262,8 +262,8 @@ abstract class RobotLink extends ChangeNotifier {
     final start = now;
     String? err;
     Duration? latency;
-    if (_testMode && !auto && cmd != RobotCommand.stop) {
-      err = 'Test sırasında yalnızca DUR gönderilebilir';
+    if (_testMode && !auto && !allowedInTest(cmd)) {
+      err = 'Test sırasında yalnızca DUR ve KAPAT gönderilebilir';
     } else if (!canSend) {
       err = 'Robota bağlı değil';
     } else {
@@ -288,6 +288,9 @@ abstract class RobotLink extends ChangeNotifier {
     notifyListeners();
     return entry;
   }
+
+  /// Güvenlik komutları test sırasında da gönderilebilir.
+  static bool allowedInTest(RobotCommand cmd) => cmd == RobotCommand.stop || cmd == RobotCommand.powerOff;
 
   // ---------------------------------------------------------------------------
   // Alt sınıfların bildirdiği olaylar

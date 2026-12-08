@@ -40,6 +40,8 @@ class ControlPage extends StatelessWidget {
             child: _DirectionPad(link: link),
           ),
           const SizedBox(height: 14),
+          _PowerCard(link: link),
+          const SizedBox(height: 14),
           _CommandEventsCard(link: link),
         ],
       ),
@@ -242,6 +244,119 @@ class _ConnectionCardState extends State<_ConnectionCard> {
     );
   }
 }
+
+/// Robotu aç/kapat ve ESP32'yi yeniden başlat (BOOT/EN tuşuna basmak yerine).
+class _PowerCard extends StatelessWidget {
+  const _PowerCard({required this.link});
+
+  final RobotLink link;
+
+  @override
+  Widget build(BuildContext context) {
+    final can = link.canSend;
+    // Durum telemetrideki motors_enabled bitinden okunur; tahmin edilmez.
+    final known = link.isConnected && !link.isStale;
+    final on = link.motorsEnabled;
+    final (pillLabel, pillColor) = !known
+        ? ('Bilinmiyor', YtuColors.textMuted)
+        : on
+        ? ('Açık', YtuColors.ok)
+        : ('Kapalı', YtuColors.danger);
+    // Test sırasında yalnızca kapatmaya izin var (uygulama.md 4.3).
+    final toggleCmd = on ? RobotCommand.powerOff : RobotCommand.powerOn;
+    final toggleOk =
+        can && known && (!link.testMode || RobotLink.allowedInTest(toggleCmd));
+
+    return SectionCard(
+      title: 'Robot Gücü',
+      subtitle: 'Motorlar ve denge · ESP32 açık kalır',
+      icon: Icons.power_settings_new_rounded,
+      trailing: _Pill(label: pillLabel, color: pillColor),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                flex: 3,
+                child: FilledButton.icon(
+                  key: const Key('power-toggle'),
+                  onPressed: toggleOk ? () => _send(context, toggleCmd) : null,
+                  style: FilledButton.styleFrom(
+                    backgroundColor: on ? YtuColors.danger : YtuColors.ok,
+                    foregroundColor: Colors.white,
+                    minimumSize: const Size.fromHeight(48),
+                  ),
+                  icon: const Icon(Icons.power_settings_new_rounded),
+                  label: Text(on ? 'Robotu Kapat' : 'Robotu Aç'),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                flex: 2,
+                child: OutlinedButton.icon(
+                  key: const Key('power-restart'),
+                  onPressed: can && !link.testMode
+                      ? () => _confirmRestart(context)
+                      : null,
+                  style: OutlinedButton.styleFrom(
+                    minimumSize: const Size.fromHeight(48),
+                  ),
+                  icon: const Icon(Icons.restart_alt_rounded),
+                  label: const Text('Yeniden Başlat'),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Text(
+            !can
+                ? 'Önce robota bağlanın.'
+                : 'Kapalıyken hareket komutları reddedilir. Yeniden başlatınca bağlantı '
+                      'birkaç saniye kopar ve uygulama kendiliğinden yeniden bağlanır.',
+            style: const TextStyle(fontSize: 12, color: YtuColors.textMuted),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _confirmRestart(BuildContext context) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('ESP32 yeniden başlatılsın mı?'),
+        content: const Text(
+          'Robot durur, bağlantı birkaç saniye kopar ve ardından otomatik olarak geri gelir.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Vazgeç'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Yeniden Başlat'),
+          ),
+        ],
+      ),
+    );
+    if (ok == true && context.mounted) await _send(context, RobotCommand.restart);
+  }
+
+  Future<void> _send(BuildContext context, RobotCommand c) async {
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    final e = await link.send(c);
+    if (e.error != null) {
+      messenger
+        ?..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(content: Text('${c.label} gönderilemedi: ${e.error}')),
+        );
+    }
+  }
+}
+
 
 class _DirectionPad extends StatelessWidget {
   const _DirectionPad({required this.link});

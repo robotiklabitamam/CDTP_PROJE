@@ -67,7 +67,17 @@ void main() {
       expect(RobotCommand.backward.encode(), [0x02]);
       expect(RobotCommand.left.encode(), [0x03]);
       expect(RobotCommand.right.encode(), [0x04]);
+      expect(RobotCommand.powerOff.encode(), [0x10]);
+      expect(RobotCommand.powerOn.encode(), [0x11]);
+      expect(RobotCommand.restart.encode(), [0x12]);
       expect(RobotCommand.fromCode(0x05), isNull);
+      expect(RobotCommand.fromCode(0x13), isNull);
+      expect(RobotCommand.values.where((c) => c.isMotion), [
+        RobotCommand.forward,
+        RobotCommand.backward,
+        RobotCommand.left,
+        RobotCommand.right,
+      ]);
       expect(RobotCommand.fromCode(0xFF), isNull);
     });
   });
