@@ -5,6 +5,7 @@ import 'package:cdtp_robot_app/vision/aruco_dictionary.dart';
 import 'package:cdtp_robot_app/vision/marker_pose.dart';
 import 'package:cdtp_robot_app/vision/motion_analyzer.dart';
 import 'package:cdtp_robot_app/vision/robot_tracker.dart';
+import 'package:cdtp_robot_app/vision/vision_config.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'synthetic_scene.dart';
@@ -78,7 +79,7 @@ void main() {
       final ratio = calibrateFxPerWidth(
         meanSidePx: m.meanSidePx,
         distanceM: 0.5,
-        markerSizeM: 0.05,
+        markerSizeM: VisionConfig.markerSizeM,
         width: top.width,
         height: top.height,
       );
@@ -149,8 +150,8 @@ void main() {
       expect(d.speedMps, closeTo(0.15, 0.04));
     });
 
-    test('uzakta (marker ~30 px) ileri gidiyor', () {
-      final d = run((t) => (-0.2, 1.1 + 0.1 * t, 0.0), seed: 5);
+    test('uzakta (1 cm marker ~14 px) ileri gidiyor', () {
+      final d = run((t) => (-0.15, 0.72 + 0.1 * t, 0.0), seed: 5);
       expect(d.state, MotionState.moving);
       expect(d.direction, MotionDirection.forward);
       expect(d.speedMps, closeTo(0.10, 0.04));

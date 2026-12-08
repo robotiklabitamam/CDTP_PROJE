@@ -306,7 +306,7 @@ class CalibrationDialog extends StatefulWidget {
 
 class _CalibrationDialogState extends State<CalibrationDialog> {
   late final TextEditingController _cm = TextEditingController(
-    text: widget.vision.calibration?.distanceCm.toStringAsFixed(0) ?? '50',
+    text: widget.vision.calibration?.distanceCm.toStringAsFixed(0) ?? '25',
   );
   String? _error;
   bool _busy = false;
@@ -356,8 +356,8 @@ class _CalibrationDialogState extends State<CalibrationDialog> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               const Text(
-                'ID 0 marker\'ını (5 cm) kameraya dik tutup objektiften aşağıdaki '
-                'mesafeye koyun, sonra Uygula\'ya basın.',
+                'ID 0 marker\'ını (1 cm) kameraya dik tutup objektiften aşağıdaki '
+                'mesafeye koyun (20–30 cm önerilir), sonra Uygula\'ya basın.',
                 style: TextStyle(fontSize: 13, height: 1.35),
               ),
               const SizedBox(height: 12),

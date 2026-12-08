@@ -74,7 +74,7 @@ class DetectedMarker {
 class ArucoDetector {
   ArucoDetector({
     this.thresholdOffset = 7,
-    this.minPerimeterRate = 0.03,
+    this.minPerimeterRate = 0.01,
     this.maxPerimeterRate = 4.0,
     this.polygonAccuracyRate = 0.04,
     this.maxBorderErrors = 3,
@@ -287,6 +287,27 @@ class ArucoDetector {
     _dp(contour, a, b, eps, idx);
     idx.add(b);
     _dp(contour, b, a + n, eps, idx);
+    // Küçük marker'larda (≈15 px) başlangıç noktası kenarın ortasına düşebilir
+    // ya da köşe bir iki piksel kesik çıkar; fazladan köşe, komşularıyla en
+    // düz duranı silinerek atılır (yalnız çok sığsa).
+    while (idx.length > 4 && idx.length <= 6) {
+      var worst = -1;
+      var worstD = double.infinity;
+      for (var i = 0; i < idx.length; i++) {
+        final p = contour[idx[(i + idx.length - 1) % idx.length] % n];
+        final q = contour[idx[i] % n];
+        final r = contour[idx[(i + 1) % idx.length] % n];
+        final dx = r.x - p.x, dy = r.y - p.y;
+        final len = math.sqrt(dx * dx + dy * dy);
+        final d = len < 1e-9 ? 0.0 : ((q.x - p.x) * dy - (q.y - p.y) * dx).abs() / len;
+        if (d < worstD) {
+          worstD = d;
+          worst = i;
+        }
+      }
+      if (worstD > 2.5 * eps) break;
+      idx.removeAt(worst);
+    }
     if (idx.length != 4) return null;
 
     final quad = [for (final i in idx) contour[i % n]];
@@ -296,7 +317,10 @@ class ArucoDetector {
     }
 
     // Kenarlara doğru uydurup köşeleri yeniden hesapla.
-    final refined = _refineCorners(contour, idx) ?? quad;
+    final coarse = _refineCorners(contour, idx) ?? quad;
+    // Küçük marker'larda (1 cm, ~20 px) piksel ölçekli kontur köşeleri boyu
+    // %5–7 yanlış verir; kenarlar gri tonlardan alt pikselde yeniden bulunur.
+    final refined = _refineEdgesSubpixel(img, coarse) ?? coarse;
 
     // Görüntüde saat yönüne çevir (y aşağıyken pozitif alan = saat yönü).
     var corners = refined;
@@ -414,6 +438,88 @@ class ArucoDetector {
           return l < 1e-9 ? p : Pt(p.x + dx / l * 0.5, p.y + dy / l * 0.5);
         }(),
     ];
+  }
+
+  /// Her kenar boyunca, kenara dik profillerde siyah çerçeve ile beyaz kenar
+  /// boşluğu arasındaki yarı parlaklık geçişini alt pikselde bulur, bu
+  /// noktalara doğru uydurur ve köşeleri doğruların kesişiminden yeniden
+  /// hesaplar. Kontrast yetersizse ya da köşeler çok oynarsa null döner.
+  static List<Pt>? _refineEdgesSubpixel(GrayImage img, List<Pt> q) {
+    final cx = (q[0].x + q[1].x + q[2].x + q[3].x) / 4;
+    final cy = (q[0].y + q[1].y + q[2].y + q[3].y) / 4;
+    final lines = <(double, double, double)>[];
+    for (var s = 0; s < 4; s++) {
+      final p0 = q[s], p1 = q[(s + 1) % 4];
+      final ex = p1.x - p0.x, ey = p1.y - p0.y;
+      final len = math.sqrt(ex * ex + ey * ey);
+      if (len < 6) return null;
+      var nx = -ey / len, ny = ex / len;
+      // Normal dışarı baksın.
+      final mx = (p0.x + p1.x) / 2, my = (p0.y + p1.y) / 2;
+      if ((mx - cx) * nx + (my - cy) * ny < 0) {
+        nx = -nx;
+        ny = -ny;
+      }
+      // Profil yarıçapı: çerçeve hücresinin (kenarın 1/6'sı) içinde kal.
+      final r = (len / 6 * 0.9).clamp(1.2, 4.0);
+      const step = 0.25;
+      final m = (r / step).floor();
+      final samples = math.max(6, len.round());
+      final pts = <Pt>[];
+      final prof = List<double>.filled(2 * m + 1, 0);
+      for (var k = 0; k < samples; k++) {
+        final t = 0.2 + 0.6 * k / (samples - 1);
+        final bx = p0.x + ex * t, by = p0.y + ey * t;
+        var dark = 255.0, light = 0.0;
+        for (var j = -m; j <= m; j++) {
+          final v = img.sample(bx + nx * j * step, by + ny * j * step);
+          prof[j + m] = v;
+          if (j < 0 && v < dark) dark = v;
+          if (j > 0 && v > light) light = v;
+        }
+        if (light - dark < 20) continue;
+        final mid = (dark + light) / 2;
+        // 0'a en yakın içten dışa (koyu → açık) geçiş.
+        double? best;
+        for (var j = -m; j < m; j++) {
+          final a = prof[j + m], b = prof[j + m + 1];
+          if (a < mid && b >= mid) {
+            final sPos = (j + (mid - a) / (b - a)) * step;
+            if (best == null || sPos.abs() < best.abs()) best = sPos;
+          }
+        }
+        if (best == null) continue;
+        pts.add(Pt(bx + nx * best, by + ny * best));
+      }
+      if (pts.length < 4) return null;
+      var sx = 0.0, sy = 0.0;
+      for (final p in pts) {
+        sx += p.x;
+        sy += p.y;
+      }
+      final ax = sx / pts.length, ay = sy / pts.length;
+      var sxx = 0.0, sxy = 0.0, syy = 0.0;
+      for (final p in pts) {
+        final dx = p.x - ax, dy = p.y - ay;
+        sxx += dx * dx;
+        sxy += dx * dy;
+        syy += dy * dy;
+      }
+      final theta = 0.5 * math.atan2(2 * sxy, sxx - syy);
+      final a = -math.sin(theta), b = math.cos(theta);
+      lines.add((a, b, a * ax + b * ay));
+    }
+    final out = <Pt>[];
+    for (var s = 0; s < 4; s++) {
+      final (a1, b1, c1) = lines[(s + 3) % 4];
+      final (a2, b2, c2) = lines[s];
+      final det = a1 * b2 - a2 * b1;
+      if (det.abs() < 1e-9) return null;
+      final p = Pt((c1 * b2 - c2 * b1) / det, (a1 * c2 - a2 * c1) / det);
+      if (p.distanceTo(q[s]) > 2.0) return null;
+      out.add(p);
+    }
+    return out;
   }
 
   // ------------------------------------------------------------------ bitler

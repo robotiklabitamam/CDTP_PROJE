@@ -64,7 +64,7 @@ class CameraSession extends ChangeNotifier {
       } else {
         controller = CameraController(
           _cameras[_cameraIndex],
-          ResolutionPreset.high, // 1280x720: 5 cm marker ~1 m'de ~50 px
+          ResolutionPreset.veryHigh, // 1920x1080: 1 cm marker ~0,8 m'de ~15 px (okunabilir alt sınır)
           enableAudio: false, // video sessiz kaydedilir, mikrofon izni istenmez
           imageFormatGroup: ImageFormatGroup.yuv420, // ilk düzlem = gri (Y)
         );

@@ -4,19 +4,22 @@ import 'dart:typed_data';
 import 'package:cdtp_robot_app/vision/aruco_detector.dart';
 import 'package:cdtp_robot_app/vision/aruco_dictionary.dart';
 import 'package:cdtp_robot_app/vision/geometry.dart';
+import 'package:cdtp_robot_app/vision/vision_config.dart';
 
 /// Testler için basit sahne: tripoddaki kamera ve yere paralel bir marker.
+/// Varsayılan: 1080p telefon kamerası (f ≈ 1500 px), 0,8 m yükseklikte, 50°
+/// aşağı bakıyor; 1 cm marker'lar bu düzende ~0,8 m'ye kadar okunur.
 ///
 /// Dünya çerçevesi: X sağa, Y kameradan uzağa (ileri), Z yukarı. Kamera
 /// (0, 0, [cameraHeight]) noktasında, +Y yönüne [tiltDeg] kadar aşağı bakar.
 class SyntheticScene {
   SyntheticScene({
-    this.width = 1280,
-    this.height = 720,
-    this.f = 1000,
-    this.cameraHeight = 1.2,
-    this.tiltDeg = 40,
-    this.markerSize = 0.05,
+    this.width = 1920,
+    this.height = 1080,
+    this.f = 1500,
+    this.cameraHeight = 0.8,
+    this.tiltDeg = 50,
+    this.markerSize = VisionConfig.markerSizeM,
     this.floor = 120,
   });
 

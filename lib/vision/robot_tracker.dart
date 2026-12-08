@@ -30,7 +30,7 @@ class RobotTracker {
   ({double x, double y})? boxRel;
 
   /// Kutu marker'ının düzlemi robotunkine paraleldir ama daha yüksektedir.
-  /// Köşeler zemin düzlemine indirilince 5 cm'den küçük/büyük kare çıkar; bu
+  /// Köşeler zemin düzlemine indirilince marker boyundan (1 cm) büyük kare çıkar; bu
   /// oran kutu düzleminin uzaklık oranıdır. Son karelerin medyanı kullanılır.
   final _boxScale = ListQueue<double>();
 

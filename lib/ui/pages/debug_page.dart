@@ -13,7 +13,7 @@ import '../widgets/camera_view.dart';
 import '../widgets/status_bar.dart' show formatSigned;
 
 /// 4. sekme (geçici): telefon kamerasını açar, ArUco marker'larını (DICT_4X4_50,
-/// 5 cm) tespit eder ve robotun (ID 0) hareketini 1 Hz'de sınıflandırır.
+/// 1 cm) tespit eder ve robotun (ID 0) hareketini 1 Hz'de sınıflandırır.
 ///
 /// Kamera [CameraSession] ile Test sekmesiyle paylaşılır; HomeShell yalnızca
 /// bu sekme (ya da Test sekmesi) görünürken açık tutar.
@@ -113,7 +113,7 @@ class DebugPage extends StatelessWidget {
         ),
         const SizedBox(height: 12),
         _ValueSection(
-          title: 'ArUco (DICT_4X4_50, 5 cm)',
+          title: 'ArUco (DICT_4X4_50, 1 cm)',
           icon: Icons.qr_code_2_rounded,
           values: [
             for (final id in const [VisionConfig.robotId, VisionConfig.boxId, VisionConfig.chargerId])

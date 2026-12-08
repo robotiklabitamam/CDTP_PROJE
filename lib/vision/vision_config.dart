@@ -3,7 +3,7 @@
 /// Eşikler deneme sırasında buradan ayarlanır; başka yerde sabit tutulmaz.
 abstract final class VisionConfig {
   /// Kullanılan marker'ların gerçek kenar boyu (siyah çerçeve dahil), metre.
-  static const markerSizeM = 0.05;
+  static const markerSizeM = 0.01;
 
   /// Marker ID'leri.
   static const robotId = 0;

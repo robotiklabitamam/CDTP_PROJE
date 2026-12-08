@@ -10,7 +10,7 @@ Tam spesifikasyon: [`uygulama.md`](uygulama.md).
 | Kontrol | BLE tarama/bağlantı, yön tuşları ve DUR, komut olayları. Test sürerken yalnızca DUR gönderilebilir. |
 | Test | Şartname 8. bölüm: **Ö1** ve **Ö2**'nin 4'er alt testi. Her alt test otomatik **GEÇTİ = 5 / KALDI = 0**; oturum puanı __/20. Ö3 ve Ö5 "yakında".
 | Kayıtlar | **Değerlendirme kayıt formu** (8.1: Ö1…Ö5 × 4 alt test, __/100), oturumlar, video, kriter tablosu, komut/tepki süreleri ve **bütünlük doğrulaması** (✓ / ✗). Düzenleme ve silme yok. |
-| Debug (geçici) | Kamera + ArUco tespiti (DICT_4X4_50, 5 cm; ID 0 robot, 1 ilaç kutusu, 2 şarj istasyonu), **Kalibre Et**, 1 Hz hareket kararı, ham telemetri. |
+| Debug (geçici) | Kamera + ArUco tespiti (DICT_4X4_50, 1 cm, 1080p; ID 0 robot, 1 ilaç kutusu, 2 şarj istasyonu), **Kalibre Et**, 1 Hz hareket kararı, ham telemetri. |
 
 ## Testler (lib/test_engine)
 
@@ -67,7 +67,7 @@ assets/images/ ytu_logo.webp
 1. Kamera kareleri (720p, YUV420'nin Y düzlemi) ayrı bir isolate'te en fazla 15 Hz işlenir; meşgulken gelen kare düşürülür.
 2. `aruco_detector.dart`: uyarlamalı eşik → kontur → dörtgen → 6x6 hücre okuma → `DICT_4X4_50` (native kütüphane yok; OpenCV ile karşılaştırıldı).
 3. **Kalibre Et**: ID 0 marker kameraya dik, girilen mesafede tutulur → `fx = kenar_px · Z / 0,05 m` (telefonda saklanır).
-4. Zemin düzlemi son ~90 kareden kestirilir: köşe ışınları doğru düzleme indirilince her karede 5 cm'lik kare çıkmalıdır. Robotun zemindeki x, y ve yön açısı bu düzlemden ölçülür.
+4. Zemin düzlemi son ~90 kareden kestirilir: köşe ışınları doğru düzleme indirilince her karede 1 cm'lik kare çıkmalıdır. Robotun zemindeki x, y ve yön açısı bu düzlemden ölçülür.
 5. Her saniye, ~1 s önceki ve son 0,4 s'lik pencerelerin **medyan** pozları karşılaştırılır (denge titremesi bastırılır): dönüş ≥ 15°/s → dönüyor (sol/sağ), hız ≥ 5 cm/s → hareket ediyor (ileri/geri), aksi hâlde dengede.
 
 Robot marker'ı üst yüzeye **yere paralel**, marker'ın üst kenarı robotun **önüne** bakacak şekilde yapıştırılır (önizlemede kırmızı nokta = marker'ın sol üst köşesi, çizgi = ileri yönü).

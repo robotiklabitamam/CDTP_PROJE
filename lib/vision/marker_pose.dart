@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import 'aruco_detector.dart';
 import 'geometry.dart';
+import 'vision_config.dart';
 
 /// Kamera iç parametreleri (basit iğne deliği modeli, kare piksel).
 ///
@@ -159,7 +160,7 @@ class GroundPlane {
 
 /// Zemin düzlemini son karelerden kestirir.
 ///
-/// Tek karede 5 cm'lik marker'ın eğimi ±30° saçılabilir (küçük düzlemsel
+/// Tek karede küçük (1 cm) marker'ın eğimi ±30°'den fazla saçılabilir (küçük düzlemsel
 /// hedefin bilinen belirsizliği). Kamera sabit ve zemin düz olduğundan düzlem
 /// sabittir; bu yüzden son karelerin hepsi birlikte kullanılır: doğru düzlemde,
 /// köşe ışınları düzleme indirildiğinde her karede kenarı [markerSize] olan bir
@@ -169,7 +170,7 @@ class GroundPlane {
 /// TODO: Şarj istasyonu marker'ı (ID 2) sabit çapa olarak eklenince düzlem
 /// oradan da beslenecek (z ekseni / ölçek hatası için).
 class PlaneEstimator {
-  PlaneEstimator({this.window = 90, this.minSamples = 8, this.markerSize = 0.05, this.refitEvery = 5});
+  PlaneEstimator({this.window = 90, this.minSamples = 8, this.markerSize = VisionConfig.markerSizeM, this.refitEvery = 5});
 
   final int window;
   final int minSamples;
