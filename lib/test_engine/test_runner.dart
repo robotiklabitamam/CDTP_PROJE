@@ -21,7 +21,7 @@ import 'evaluators.dart';
 import 'test_trace.dart';
 import 'thresholds.dart';
 
-const appVersion = '1.2.0+3';
+const appVersion = '1.3.0+4';
 
 enum _Drive { off, waiting, sending, driving, stopped }
 

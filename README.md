@@ -7,7 +7,7 @@ Tam spesifikasyon: [`uygulama.md`](uygulama.md).
 
 | Sekme | Şu an |
 |---|---|
-| Kontrol | BLE tarama/bağlantı, **Robotu Aç / Kapat**, yön tuşları (bir basış = bir hareket: 1 m ya da 90°, robot kendisi durur) ve DUR, komut olayları. Test sürerken yalnızca DUR ve Robotu Kapat gönderilebilir. |
+| Kontrol | BLE tarama/bağlantı, **Robotu Aç / Kapat**, yön tuşları (bir basış = bir hareket: 1 m ya da 90°, robot kendisi durur) ve DUR, **Sesli bildirim** (robotun uyguladığı hareketi telefon Türkçe söyler), komut olayları. Test sürerken yalnızca DUR ve Robotu Kapat gönderilebilir. |
 | Test | Şartname 8. bölüm: **Ö1** ve **Ö2**'nin 4'er alt testi. Her alt test otomatik **GEÇTİ = 5 / KALDI = 0**; oturum puanı __/20. Ö3 ve Ö5 "yakında".
 | Kayıtlar | **Değerlendirme kayıt formu** (8.1: Ö1…Ö5 × 4 alt test, __/100), oturumlar, video, kriter tablosu, komut/tepki süreleri ve **bütünlük doğrulaması** (✓ / ✗). Düzenleme ve silme yok. |
 | Debug (geçici) | Kamera + ArUco tespiti (DICT_4X4_50, 1080p; elle girilen tek ID), ArUco ayarları, isteğe bağlı **Kalibre Et**, 1 Hz hareket kararı, ham telemetri. |
@@ -53,6 +53,7 @@ flutter test tool/screenshots_test.dart   # docs/screenshots/*.png tasarım gör
 ```
 lib/
   ble/         RobotLink (BLE + simülasyon), 2 s watchdog
+  audio/       sesli bildirim (iOS konuşma sentezi, ios/Runner/AppDelegate.swift)
   protocol/    GATT paketleri
   vision/      saf Dart ArUco tespiti, kalibrasyon, zemin düzlemi, 1 Hz hareket kararı,
                CameraSession (Debug/Test ortak kamera, video kaydı) (eşikler: vision/vision_config.dart)

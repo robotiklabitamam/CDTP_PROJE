@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../audio/voice_announcer.dart';
 import '../../ble/robot_link.dart';
 import '../../protocol/robot_protocol.dart';
 import '../theme.dart';
@@ -13,11 +14,13 @@ class ControlPage extends StatelessWidget {
   const ControlPage({
     super.key,
     required this.link,
+    required this.voice,
     required this.simulationAvailable,
     required this.onSimulationChanged,
   });
 
   final RobotLink link;
+  final VoiceAnnouncer voice;
 
   /// Gerçek BLE bu platformda varsa simülasyon anahtarı gösterilir.
   final bool simulationAvailable;
@@ -41,7 +44,12 @@ class ControlPage extends StatelessWidget {
             title: 'Manuel Komut',
             subtitle: 'Bir basış = bir hareket; robot kendisi durur',
             icon: Icons.gamepad_rounded,
-            child: _DirectionPad(link: link),
+            child: Column(
+              children: [
+                _DirectionPad(link: link),
+                _VoiceSwitch(voice: voice),
+              ],
+            ),
           ),
         ];
         // Bağlanınca Aç/Kapat ve DUR kaydırmadan görünsün diye üste geçer.
@@ -60,6 +68,26 @@ class ControlPage extends StatelessWidget {
       },
     );
   }
+}
+
+class _VoiceSwitch extends StatelessWidget {
+  const _VoiceSwitch({required this.voice});
+
+  final VoiceAnnouncer voice;
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: voice,
+    builder: (context, _) => SwitchListTile(
+      key: const Key('voice-switch'),
+      contentPadding: EdgeInsets.zero,
+      dense: true,
+      value: voice.enabled,
+      onChanged: voice.setEnabled,
+      title: const Text('Sesli bildirim', style: TextStyle(fontWeight: FontWeight.w600)),
+      subtitle: const Text('Robot hareket edince telefon söyler (eldivende de)'),
+    ),
+  );
 }
 
 class _ConnectionCard extends StatefulWidget {

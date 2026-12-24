@@ -142,6 +142,7 @@ ESP32 **hangi kaynaktan gelirse gelsin** (telefon ya da eldiven) bir komutu işl
 
 ```
 lib/
+  audio/        VoiceAnnouncer: komut olaylarını sesli söyler
   ble/          RobotLink arayüzü, BleRobotLink (flutter_blue_plus), FakeRobotLink (simülasyon)
   protocol/     Paket parse/encode (saf Dart, birim testli), komut kodları, UUID sabitleri
   vision/       Kamera kare akışı → marker tespiti → poz izleme → hareket/yön sınıflandırma
@@ -161,6 +162,10 @@ lib/
 - **Test kipi:** Test sekmesinde test aktifken Kontrol sekmesindeki hareket butonları **devre dışı** kalır. Yalnızca DUR ve Robotu Kapat (acil durum) aktif kalır; Aç ve Yeniden Başlat devre dışıdır.
 - **Yön butonları:** Bir basış = bir komut. Robot hareketi yaparken (ileri/geri 7 s, dönüş 5 s) ve robot kapalıyken yön butonları kilitlidir; basılı tutma ve hızlı dokunma komutu tekrarlamaz. DUR her zaman, parmak değer değmez gider.
 - **Robot Gücü kartı:** Kontrol sekmesinde "Robotu Aç / Robotu Kapat" düğmesi ve onaylı "Yeniden Başlat" düğmesi bulunur (3.2, `0x10`–`0x12`). Durum rozeti telemetrideki `motors_enabled` bitini gösterir.
+- **Sesli bildirim:** Telefon robotun yaptığını Türkçe söyler: "İleri gidiyor", "Geri gidiyor", "Sola dönüyor", "Sağa dönüyor", "Duruyor". Kontrol sekmesindeki anahtarla kapatılır (kalıcı, varsayılan açık).
+  - Tetikleyici düğme değil, `CMD_EVENT` `status=0` olayıdır: eldiven komutları da söylenir, reddedilenler söylenmez, aynı olay iki kez okunmaz.
+  - Eldivende el düzelince gelen DUR süren hareketi kesmediği için, hareket süresi içinde "Duruyor" denmez. Eldiven düğmesiyle verilen DUR aynı olayla geldiğinden o da bu sürede söylenmez.
+  - iOS `AVSpeechSynthesizer` (tr-TR, internetsiz). Yeni cümle eskisini keser. Ses oturumu `playback` + `mixWithOthers`: sessiz anahtarı açıkken de duyulur; kamera sesi kullanmadığı için video kaydıyla çakışmaz. Android'de ses yoktur.
 - **Kayda yansıma:** Test sırasında telefondan bir komut gönderilirse bu durum rapora `manual_command_used: true` olarak yazılır.
 
 ### 4.4 Süre ölçümleri

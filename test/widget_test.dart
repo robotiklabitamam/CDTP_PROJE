@@ -1,3 +1,4 @@
+import 'package:cdtp_robot_app/audio/voice_announcer.dart';
 import 'package:cdtp_robot_app/ble/fake_robot_link.dart';
 import 'package:cdtp_robot_app/ble/robot_link.dart';
 import 'package:cdtp_robot_app/main.dart';
@@ -207,8 +208,10 @@ void main() {
     tester.view.devicePixelRatio = 3;
     addTearDown(tester.view.reset);
     final link = FakeRobotLink()..forcedTiltDeg = -52;
+    final voice = VoiceAnnouncer();
+    addTearDown(voice.dispose);
     await tester.pumpWidget(MaterialApp(
-      home: Scaffold(body: ControlPage(link: link, simulationAvailable: false, onSimulationChanged: (_) {})),
+      home: Scaffold(body: ControlPage(link: link, voice: voice, simulationAvailable: false, onSimulationChanged: (_) {})),
     ));
     link.connect(const FoundDevice(id: FakeRobotLink.fakeId, name: 'sim', rssi: -40, isRobot: true));
     await tester.pump(const Duration(milliseconds: 500));
@@ -234,6 +237,23 @@ void main() {
     await tester.pumpWidget(const SizedBox());
     link.dispose();
     await tester.pump(const Duration(seconds: 1));
+  });
+
+  testWidgets('Kontrol: "Sesli bildirim" varsayılan açık, kapatınca kalıcı saklanır', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    await pumpApp(tester);
+    final sw = find.byKey(const Key('voice-switch'));
+    await tester.scrollUntilVisible(sw, 200, scrollable: find.byType(Scrollable).first);
+    expect(tester.widget<SwitchListTile>(sw).value, isTrue);
+    await tester.ensureVisible(sw);
+    await tester.pump();
+    await tester.tap(sw);
+    await tester.pump();
+    expect(tester.widget<SwitchListTile>(sw).value, isFalse);
+    final reloaded = VoiceAnnouncer();
+    await reloaded.load();
+    expect(reloaded.enabled, isFalse);
+    reloaded.dispose();
   });
 
   testWidgets('Test: marker ID elle girilir, geçersizi reddedilir, kalıcı saklanır', (tester) async {

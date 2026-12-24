@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../audio/voice_announcer.dart';
 import '../ble/ble_robot_link.dart';
 import '../ble/fake_robot_link.dart';
 import '../ble/robot_link.dart';
@@ -47,6 +48,9 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   late RobotLink _link = _bleAvailable ? BleRobotLink() : FakeRobotLink();
   int _index = 0;
 
+  /// Robotun yaptığı hareketi sesli söyler (hangi sekme açık olursa olsun).
+  final VoiceAnnouncer _voice = VoiceAnnouncer();
+
   /// Görüntü hattı ve kamera Debug ve Test sekmelerinde ortak.
   final VisionPipeline _vision = VisionPipeline();
   late final CameraSession _camera = CameraSession(_vision);
@@ -62,6 +66,9 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _vision.loadCalibration();
+    _voice
+      ..attach(_link)
+      ..load();
     _runner.addListener(_syncCamera);
     if (_bleAvailable) _restoreSimulation();
   }
@@ -122,6 +129,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     }
     final old = _link;
     setState(() => _link = on ? FakeRobotLink() : BleRobotLink());
+    _voice.attach(_link);
     old.disconnect().whenComplete(old.dispose);
     if (persist) SharedPreferences.getInstance().then((p) => p.setBool(_simPrefKey, on));
   }
@@ -133,6 +141,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     _runner.dispose();
     _camera.dispose();
     _vision.dispose();
+    _voice.dispose();
     _link.dispose();
     super.dispose();
   }
@@ -176,6 +185,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
         children: [
           ControlPage(
             link: _link,
+            voice: _voice,
             simulationAvailable: _bleAvailable,
             onSimulationChanged: _setSimulation,
           ),
