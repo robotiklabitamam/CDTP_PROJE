@@ -17,10 +17,14 @@ concurrency:
 
 jobs:
   build-ios:
-    runs-on: macos-latest
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26-intel, macos-15-intel, macos-15]
     timeout-minutes: 45
     permissions:
-      contents: write # release oluşturmak için
+      contents: read
     steps:
       - uses: actions/checkout@v7
 
@@ -32,6 +36,8 @@ jobs:
 
       - name: Sürümler
         run: |
+          X=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
+          if [ -n "$X" ]; then sudo xcode-select -s "$X"; fi
           xcodebuild -version
           flutter --version
 
@@ -55,21 +61,7 @@ jobs:
 
       - uses: actions/upload-artifact@v7
         with:
-          name: cdtp_robot_app-ipa-${{ github.run_number }}
+          name: cdtp_robot_app-ipa-${{ matrix.os }}
           path: dist/cdtp_robot_app-unsigned.ipa
           if-no-files-found: error
           retention-days: 14
-
-      # iPhone Safari'den girişsiz indirilebilsin diye IPA, tek bir "ios-son" release'ine de
-      # yüklenir (her derlemede yenilenir). Sabit bağlantı:
-      # https://github.com/<kullanıcı>/<repo>/releases/download/ios-son/cdtp_robot_app-unsigned.ipa
-      - name: Release'e yükle (ios-son)
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release delete ios-son --cleanup-tag --yes || true
-          gh release create ios-son dist/cdtp_robot_app-unsigned.ipa \
-            --title "Son iOS derlemesi (#${{ github.run_number }})" \
-            --notes "Commit: ${{ github.sha }}. İmzasız IPA; SideStore ile kurulur." \
-            --target "${{ github.sha }}" \
-            --prerelease
