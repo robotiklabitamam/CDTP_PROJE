@@ -5,7 +5,6 @@ import '../../vision/vision_config.dart';
 import '../../vision/vision_pipeline.dart';
 import '../../vision/vision_settings.dart';
 import '../theme.dart';
-import 'camera_view.dart' show showCalibrationDialog;
 import 'section_card.dart';
 
 /// İzlenecek marker'ın ID'si (elle girilir) ve ölçüm ayarları. Test ve Debug
@@ -122,25 +121,6 @@ class ArucoSettingsCard extends StatelessWidget {
                 style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: YtuColors.danger),
               ),
             ),
-          const SizedBox(height: 6),
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  vision.calibration == null
-                      ? 'Kalibrasyon: yok (gerekmez, iPhone varsayılanı)'
-                      : 'Kalibrasyon: ${_n(vision.calibration!.distanceCm)} cm\'de yapıldı',
-                  style: const TextStyle(fontSize: 12, color: YtuColors.textMuted),
-                ),
-              ),
-              if (vision.calibration != null)
-                TextButton(onPressed: enabled ? vision.clearCalibration : null, child: const Text('Sil')),
-              TextButton(
-                onPressed: enabled ? () => showCalibrationDialog(context, vision) : null,
-                child: const Text('Kalibre Et'),
-              ),
-            ],
-          ),
         ],
       ),
     );

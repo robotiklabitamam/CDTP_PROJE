@@ -88,10 +88,10 @@ Tüm çok baytlı alanlar **little-endian**'dır. Paketler varsayılan MTU'ya (2
 
   | Kaynak | İLERİ / GERİ | SOLA / SAĞA |
   |---|---|---|
-  | Telefon | ~1 m (kabul 0,8–1,2 m) | ~90° (kabul 75–105°) |
-  | Eldiven | ~0,5 m (kabul 0,4–0,6 m) | ~90° (kabul 75–105°) |
+  | Telefon | ~1 m | ~90° |
+  | Eldiven | ~0,5 m | ~90° |
 
-  Şartname yalnızca "yaklaşık 0,5 m" ve "yaklaşık 90°" der; 0,4–0,6 m (1 m ± %20 ile aynı oran) ve 75–105° toleransları **bizim seçimimizdir**.
+  Robot kalibrasyonunda hedeflenen aralıklar: telefon 0,8–1,2 m, eldiven 0,4–0,6 m, dönüş 75–105° (son ikisi bizim seçimimizdir; şartname yalnızca "yaklaşık" der). Uygulama bunları ölçmez ve göstermez (bkz. 7).
 - `rejected` nedenleri: robot kapalı, eldiven bağlı (telefonun hareket komutları alınmaz), aynı hareket zaten sürüyor, AÇ'ta robot yatık. Telefondan DUR ve KAPAT eldiven bağlıyken de çalışır.
 - Eldivende el düzelince DUR olayı gelir, ama süren ölçülü hareketi kesmez. Telefonun DUR'u hareketi hemen keser.
 - Güç durumu telemetrideki `motors_enabled` bitinden (3.1) okunur. Uygulama durumu tahmin etmez.
@@ -194,7 +194,6 @@ Bütün zaman damgaları telefonun **monotonik** saatinden alınır (`Stopwatch`
    - Kamera önizlemesi, üzerinde marker ve izlenen yolun çizimi.
    - Büyük süre sayacı (`mm:ss.d`).
    - Anlık **hareket durumu** ve **yön** etiketi.
-   - Kat edilen mesafe.
    - Komut olayları (zaman çizelgesi).
    - Üst çubukta şarj ve eğim.
 5. **Bitiş:** "Testi Bitir" butonu ya da görevin otomatik bitiş koşulu. Video kaydı durdurulur.
@@ -221,7 +220,7 @@ Bütün zaman damgaları telefonun **monotonik** saatinden alınır (`Stopwatch`
 ### 6.2 Kalibrasyon (isteğe bağlı) ve menzil
 
 - **Kalibrasyonsuz ölçüm:** Odak uzaklığı için iPhone ana kamera varsayılanı (`fx / uzun kenar = 0,76`) kullanılır. Kamera yüksekliği (varsayılan 80 cm) zemin düzlemi kestiriminde gevşek bir ön bilgidir; ölçek marker'ın gerçek kenarından gelir. Bu yüzden marker kenarı doğru girilmelidir.
-- **Sentetik doğrulama** (`test/vision/uncalibrated_test.dart`; 1 cm marker, ters takılı, bulanıklık ve gürültü, odak uzaklığı ve yükseklik ±%10 yanlış): 0,98 m'lik yol 0,98–0,99 m, 90° dönüş ≤ 2,5° hatayla ölçülür. Gerçek telefonda henüz doğrulanmadı.
+- **Sentetik doğrulama** (`test/vision/uncalibrated_test.dart`; 1 cm marker, ters takılı, bulanıklık ve gürültü, odak uzaklığı ve yükseklik ±%10 yanlış): ileri/geri/sol/sağ doğru sınıflanır, durma doğru algılanır. Gerçek telefonda henüz doğrulanmadı.
 - **Kadraj:** Tam aşağı bakan kamera 80 cm'den ≈ 105 × 59 cm görür: 1 m'lik yol ancak sığar, 1,2 m sığmaz. 1 cm marker ≈ 18 px'tir; okuma sınırı ~15 px olduğundan (≈ 1 m uzaklık) kamera yükseltilir ya da çok eğilirse okunmaz. Rahat çalışma için aynı ID **≥ 3 cm** basılıp kenarı uygulamaya girilmeli ve kamera ~25° eğilmeli ya da 1 m'ye çıkarılmalıdır (görüş ≥ 1,2 m).
 
 - **Elle kalibrasyon (`fx`, isteğe bağlı):** Robot marker'ı telefondan **bilinen bir mesafeye** (örneğin 1,00 m) konur, uygulama `fx = s_px · Z / S` formülüyle hesaplar (`s_px`: marker'ın görüntüdeki kenar uzunluğu, `Z`: mesafe, `S`: gerçek kenar boyu). Hesaplanan `cx, cy` görüntü merkezi kabul edilir.
@@ -265,9 +264,11 @@ Görevler şartname 5.2'deki tablodan alınmıştır. Değerlendiriciler **saf D
 | Görev | Modül | Başarı koşulu (hepsi sağlanmalı) | Otomatik bitiş |
 |---|---|---|---|
 | **Statik Denge** | A | 30 s boyunca: robot marker'ı sürekli görünür, yer değiştirme < 10 cm, \|eğim\| < 15°, kutu robot üzerinde. Ölçülen süre ≥ 30 s (±2 s). | 30 s dolunca, ya da düşme tespit edilince (\|eğim\| > 45° veya marker kaybı > 1 s) **KALDI** |
-| **Robot Yönlendirmesi** | B | Hareket yönü kullanıcının seçtiği beklenen yönle aynı (ileri/geri). Net mesafe **0,8–1,2 m**. Sonunda ≥ 3 s durma. Kutu robot üzerinde. Her komutta fiziksel tepki < 2 s. | Hareket bittikten sonra 3 s statik kalınca |
+| **Robot Yönlendirmesi** | B | Hareket yönü kullanıcının seçtiği beklenen yönle aynı (ileri/geri). Robot kendisi durur, ≥ 3 s durma. Mesafe **ölçülmez** (aşağıya bakın). Kutu robot üzerinde. Her komutta fiziksel tepki < 2 s. | Hareket bittikten sonra 3 s statik kalınca |
 | **Şarj Etme** | C | Robot durduktan sonra (kamera ile hareket bitişi) `charging` biti **≤ 5 s** içinde 1 olur. Bunu destekleyen sinyaller: eğim stabil (yerleşme), son konum kalibrasyonda işaretlenen istasyon bölgesinde. | `charging = 1` olduğunda, ya da durduktan 5 s sonra hâlâ 0 ise **KALDI** |
 | **Bütünleşik Görev** | E | Başlangıçta ≥ 5 s denge → komutlarla hareket → hedefte ≥ 5 s bekleme → istasyona yönelme → `charging = 1`. Görev boyunca kutu robot üzerinde. | `charging = 1` olunca, ya da zaman aşımında (varsayılan 180 s, ayarlanabilir) |
+
+**Mesafe ve dönüş açısı:** Ekip kararıyla uygulama bunları ölçmez, ekranda göstermez ve karara katmaz. Raporda kriter `pass: null` ("ölçülmedi") olarak durur. **[ŞARTNAME] ile fark:** 5.2, uygulamanın "kat edilen mesafe (0,8-1,2 m aralığı)" metriğini de otomatik değerlendirmesini ister. Kamera yalnızca hareketi, yönü, tepki süresini ve durmayı izler; "hareket etti" için alt sınır 10 cm / 20°'dir (denge titremesinden ayırmak için).
 
 **Kutu durumu (yalnızca "Kutu marker'ını da izle" açıksa):** Kutu marker'ı ile robot marker'ı arasındaki göreli konum test başında kaydedilir. Test sırasında bu konum 5 cm'den fazla değişirse ya da kutu marker'ı 1 s'den uzun süre görünmezken robot marker'ı görünüyorsa "kutu düştü" kabul edilir ve sonuç **KALDI** olur. Kutu marker'ı izlenmiyorsa kriter **"ölçülmedi"** yazılır (`pass: null`): geçti sayılmaz, sonucu da engellemez; kutunun düşmediği gözle doğrulanır (şartname: kutu düşerse alt test başarısızdır).
 
@@ -374,7 +375,7 @@ Her adımın sonunda belirtilen doğrulamayı çalıştır, geçmeden bir sonrak
    - **Doğrulama:** Simülasyon modunda widget testleri. Gerçek ESP32 ile kullanıcı denemesi.
 6. **Test motoru**
    - `lib/test_engine/` altında görev tanımlarını, durum makinesini ve 7. bölümdeki değerlendiricileri yaz.
-   - **Doğrulama:** Her görev için hem geçen hem kalan sentetik senaryo testleri. Bunlara ±2 s sınırı, 0,79 / 0,81 / 1,19 / 1,21 m sınırları, kutu düşmesi ve 5 s şarj sınırı dahil.
+   - **Doğrulama:** Her görev için hem geçen hem kalan sentetik senaryo testleri. Bunlara ±2 s sınırı, ters yön, kendiliğinden durmama, kutu düşmesi ve 5 s şarj sınırı dahil.
 7. **Görüntü hattı**
    - `lib/vision/` altında kalibrasyonu, poz izlemeyi ve 6.4'teki sınıflandırmayı yaz. Sınıflandırıcıyı sentetik poz dizileriyle birim testle.
 8. **Test sayfası**

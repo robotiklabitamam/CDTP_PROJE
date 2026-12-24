@@ -132,7 +132,7 @@ void main() {
     expect(report['manual_command_used'], isFalse); // otomatik sürüş elle komut sayılmaz
     expect(report['points'], 5);
     expect((report['auto_drive'] as Map)['log'], hasLength(1));
-    expect(report['not_measured'], ['box_on_robot']);
+    expect(report['not_measured'], ['distance', 'box_on_robot']);
     expect((report['vision'] as Map)['fx_source'], 'default'); // kalibrasyonsuz
     expect(link.testMode, isFalse);
     await tearDownWorld(tester);
@@ -166,14 +166,13 @@ void main() {
     await tearDownWorld(tester);
   });
 
-  testWidgets('robot durmayıp uzaklaşırsa güvenlik için DUR gönderilir ve KALDI', (tester) async {
+  testWidgets('robot kendisi durmazsa süre sonunda güvenlik için DUR gönderilir ve KALDI', (tester) async {
     await setUpWorld(tester);
     final robot = _SimRobot(link, vision, step: 5);
     runner.start(task: SubTest.o1Forward, link: link, camera: camera);
     await tester.pump();
-    await robot.run(tester, const Duration(seconds: 20), until: () => runner.phase == RunPhase.done);
+    await robot.run(tester, const Duration(seconds: 25), until: () => runner.phase == RunPhase.done);
     await tester.pump(const Duration(milliseconds: 200));
-    expect(robot.y - 1.0, inInclusiveRange(1.3, 1.45));
     expect(link.commandLog.first.command, RobotCommand.stop);
     expect(runner.result!.pass, isFalse);
     await tearDownWorld(tester);

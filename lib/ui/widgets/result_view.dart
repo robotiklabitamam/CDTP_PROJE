@@ -41,7 +41,19 @@ class ResultBanner extends StatelessWidget {
   }
 }
 
-/// Kriterlerin ölçülen değerleri ve eşikleri.
+/// Kriterin ekrandaki açıklaması. Mesafe, dönüş açısı ve bunların kabul
+/// aralıkları yazılmaz (eski kayıtlarda da); süre ve gövde eğimi yazılır.
+String criterionText(Criterion c) {
+  if (c.notMeasured) return '${c.measured} · sonuca katılmadı';
+  const timed = {'duration', 'marker_visible', 'reaction', 'tilt', 'no_fall'};
+  if (timed.contains(c.id) || c.id.startsWith('recovery')) return '${c.measured}  ·  eşik ${c.threshold}';
+  // "İleri (98 cm)" → "İleri"; "oynama 1,2 cm", "0,98 m ileri", "92° sola" → sağlandı/sağlanmadı.
+  final text = c.measured.replaceAll(RegExp(r'\s*\([^)]*cm\)'), '');
+  if (RegExp(r'\d\s*(cm|m\b|°)').hasMatch(text)) return c.pass ? 'sağlandı' : 'sağlanmadı';
+  return text;
+}
+
+/// Kriterlerin sonuçları.
 class CriteriaTable extends StatelessWidget {
   const CriteriaTable({super.key, required this.criteria});
 
@@ -77,9 +89,7 @@ class CriteriaTable extends StatelessWidget {
                     children: [
                       Text(c.label, style: const TextStyle(fontWeight: FontWeight.w700, color: YtuColors.navy)),
                       Text(
-                        c.notMeasured
-                            ? '${c.measured} · sonuca katılmadı'
-                            : '${c.measured}  ·  eşik ${c.threshold}',
+                        criterionText(c),
                         style: const TextStyle(fontSize: 12, color: YtuColors.textMuted, fontFeatures: tabularFigures),
                       ),
                     ],

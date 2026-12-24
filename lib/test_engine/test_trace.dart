@@ -31,21 +31,21 @@ enum TestGroup {
 /// Alt test: geçti = 5, kaldı = 0 (ara puan yok).
 enum SubTest {
   o1Balance(TestGroup.o1, 1, 'o1_static_balance', '30 s statik denge',
-      'Robot 30 s dengede kalır: yer değiştirme < 10 cm, |eğim| < 15°.'),
+      'Robot 30 s dengede kalır: yerinden ayrılmaz, |eğim| < 15°.'),
   o1Forward(TestGroup.o1, 2, 'o1_forward', '~1 m ileri + 3 s dur',
-      'Robot ileri 0,8–1,2 m gider ve en az 3 s durur.'),
+      'Robot ileri ~1 m gider ve en az 3 s durur.'),
   o1Backward(TestGroup.o1, 3, 'o1_backward', '~1 m geri + 3 s dur',
-      'Robot geri 0,8–1,2 m gider ve en az 3 s durur.'),
+      'Robot geri ~1 m gider ve en az 3 s durur.'),
   o1TiltRecovery(TestGroup.o1, 4, 'o1_tilt_recovery', '±10° eğimden toparlanma',
       'Robot önce ~+10°, sonra ~−10° eğilip bırakılır; her ikisinde de 10 s içinde dengeyi bulur.'),
   o2Forward(TestGroup.o2, 1, 'o2_forward', 'İLERİ komutu',
-      'Eldivenden İLERİ → 2 s içinde tepki, ~0,5 m (0,4–0,6) ileri, DUR ile durur, denge korunur.'),
+      'Eldivenden İLERİ → 2 s içinde tepki, ~0,5 m ileri, DUR ile durur, denge korunur.'),
   o2Backward(TestGroup.o2, 2, 'o2_backward', 'GERİ komutu',
-      'Eldivenden GERİ → 2 s içinde tepki, ~0,5 m (0,4–0,6) geri, DUR ile durur, denge korunur.'),
+      'Eldivenden GERİ → 2 s içinde tepki, ~0,5 m geri, DUR ile durur, denge korunur.'),
   o2Left(TestGroup.o2, 3, 'o2_left', 'SOLA DÖN komutu',
-      'Eldivenden SOLA DÖN → 2 s içinde tepki, ~90° (75–105) sola, DUR ile durur, denge korunur.'),
+      'Eldivenden SOLA DÖN → 2 s içinde tepki, ~90° sola, DUR ile durur, denge korunur.'),
   o2Right(TestGroup.o2, 4, 'o2_right', 'SAĞA DÖN komutu',
-      'Eldivenden SAĞA DÖN → 2 s içinde tepki, ~90° (75–105) sağa, DUR ile durur, denge korunur.');
+      'Eldivenden SAĞA DÖN → 2 s içinde tepki, ~90° sağa, DUR ile durur, denge korunur.');
 
   const SubTest(this.group, this.no, this.id, this.title, this.criteria);
 

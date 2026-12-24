@@ -206,7 +206,7 @@ class TestRunner extends ChangeNotifier {
         _Drive.off => null,
         _Drive.waiting => 'Başlangıç konumu ölçülüyor…',
         _Drive.sending => 'Komut gönderiliyor…',
-        _Drive.driving => 'Tek komut gönderildi · robot ~1 m gidip kendisi duracak, sonra 3 s beklenir',
+        _Drive.driving => 'Tek komut gönderildi · robot kendisi duracak, sonra 3 s beklenir',
         _Drive.stopped => 'Güvenlik için DUR gönderildi',
       };
 
@@ -340,7 +340,7 @@ class TestRunner extends ChangeNotifier {
   /// Ö1.2/Ö1.3: başlangıç konumu ölçülünce **bir kez** İLERİ/GERİ gönderir.
   /// Robot 1 m'yi kendisi ölçüp durur; bitişi değerlendirici belirler (robot
   /// 3 s durunca). DUR yalnız güvenlik için gider: robot hiç hareket etmezse,
-  /// durmayıp uzaklaşırsa ya da süre aşılırsa. Marker'ın yolda kısa süre
+  /// ya da süresinde durmazsa. Marker'ın yolda kısa süre
   /// okunamaması (hareket bulanıklığı) hareketi kesmez.
   void _driveStep(Duration now) {
     final trace = _trace!;
@@ -364,7 +364,6 @@ class TestRunner extends ChangeNotifier {
         });
       case _Drive.driving:
         final along = travelledAlongStart(trace, now);
-        final travelled = along == null ? null : (forward ? along : -along);
         final since = now - _driveCmdAt!;
         if (_driveRejected(trace, forward ? RobotCommand.forward : RobotCommand.backward)) {
           _logDrive('rejected', 'robot_rejected');
@@ -375,11 +374,9 @@ class TestRunner extends ChangeNotifier {
         }
         String? why;
         var failed = false;
-        if (travelled != null && travelled.abs() >= Thresholds.autoDriveRunawayM) {
-          why = 'runaway';
-        } else if (since >= Thresholds.autoDriveNoMotion &&
-            travelled != null &&
-            travelled.abs() < Thresholds.motionStartDistanceM) {
+        if (since >= Thresholds.autoDriveNoMotion &&
+            along != null &&
+            along.abs() < Thresholds.motionStartDistanceM) {
           why = 'no_motion';
           failed = true;
         } else if (since >= Thresholds.autoDriveMaxTime) {
@@ -387,7 +384,7 @@ class TestRunner extends ChangeNotifier {
           why = 'max_time';
         }
         if (why != null) {
-          _stopDrive(why, travelled);
+          _stopDrive(why);
           if (failed) finish(EndReason.autoDriveFailed);
         }
       case _Drive.stopped:
@@ -401,19 +398,18 @@ class TestRunner extends ChangeNotifier {
   static bool _driveRejected(TestTrace trace, RobotCommand cmd) =>
       trace.commands.any((c) => c.source == 'phone' && c.code == cmd.code && !c.applied);
 
-  Future<void> _stopDrive(String why, [double? travelled]) async {
+  Future<void> _stopDrive(String why) async {
     _drive = _Drive.stopped;
     _driveStopAt = _sw.elapsed;
     final e = await _link!.sendAuto(RobotCommand.stop);
-    _logDrive('stop', why, travelled: travelled, error: e.error);
+    _logDrive('stop', why, error: e.error);
   }
 
-  void _logDrive(String type, String detail, {double? travelled, String? error}) {
+  void _logDrive(String type, String detail, {String? error}) {
     _driveLog.add({
       't': secondsOf(_sw.elapsed),
       'type': type,
       'detail': detail,
-      if (travelled != null) 'travelled_m': double.parse(travelled.toStringAsFixed(4)),
       'error': ?error,
     });
   }
@@ -485,7 +481,7 @@ class TestRunner extends ChangeNotifier {
     ];
     final cal = camera.vision.calibration;
     final report = <String, Object?>{
-      'format': 'cdtp-test-report/3',
+      'format': 'cdtp-test-report/4',
       'app_version': appVersion,
       'group': trace.task.group.id,
       'group_code': trace.task.group.code,
@@ -592,8 +588,6 @@ class TestRunner extends ChangeNotifier {
         't': secondsOf(t),
         'state': d.state.name,
         'direction': d.direction.name,
-        'speed_mps': double.parse(d.speedMps.toStringAsFixed(4)),
-        'angular_dps': double.parse(d.angularDps.toStringAsFixed(2)),
       };
 
   @override

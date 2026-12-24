@@ -1,4 +1,3 @@
-import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
@@ -89,17 +88,14 @@ class DebugPage extends StatelessWidget {
     final d = v.decision;
     final cal = v.calibration;
     final robot = v.tracker.robotMarker;
-    final ground = v.tracker.robotGround;
-    final dist = v.tracker.robotPose?.distance;
     final planeReady = v.tracker.plane.plane != null;
-
-    String cm(double m) => '${formatSigned(m * 100, digits: 1)} cm';
 
     return Column(
       children: [
         _CalibrationCard(
           calibration: cal,
           onCalibrate: () => showCalibrationDialog(context, _vision),
+          onClear: cal == null || camera.recording ? null : _vision.clearCalibration,
           streamError: camera.streamError,
         ),
         const SizedBox(height: 12),
@@ -122,10 +118,6 @@ class DebugPage extends StatelessWidget {
             ('Robot (ID ${v.settings.robotId})', v.robotVisible ? 'Görünüyor' : 'Yok'),
             if (v.settings.boxId case final int id) ('Kutu (ID $id)', v.isVisible(id) ? 'Görünüyor' : 'Yok'),
             ('Kenar', robot == null ? '—' : '${robot.meanSidePx.toStringAsFixed(1)} px'),
-            ('Mesafe', dist == null ? '—' : '${(dist * 100).toStringAsFixed(0)} cm'),
-            ('Zemin x', ground == null ? '—' : cm(ground.x)),
-            ('Zemin y', ground == null ? '—' : cm(ground.y)),
-            ('Yön açısı', ground == null ? '—' : '${formatSigned(ground.yaw * 180 / math.pi)}°'),
             ('İşleme', '${v.processHz.toStringAsFixed(1)} Hz · ${v.processMs.toStringAsFixed(0)} ms'),
             ('Görüntü', v.imageWidth == 0 ? '—' : '${v.imageWidth}×${v.imageHeight}'),
           ],
@@ -224,10 +216,11 @@ class _ValueTile extends StatelessWidget {
 }
 
 class _CalibrationCard extends StatelessWidget {
-  const _CalibrationCard({required this.calibration, required this.onCalibrate, this.streamError});
+  const _CalibrationCard({required this.calibration, required this.onCalibrate, this.onClear, this.streamError});
 
   final CameraCalibration? calibration;
   final VoidCallback onCalibrate;
+  final VoidCallback? onClear;
   final String? streamError;
 
   @override
@@ -271,6 +264,7 @@ class _CalibrationCard extends StatelessWidget {
               icon: const Icon(Icons.tune_rounded),
               label: const Text('Kalibre Et'),
             ),
+            if (onClear != null) TextButton(onPressed: onClear, child: const Text('Kalibrasyonu Sil')),
           ],
         ),
       ),
@@ -320,9 +314,7 @@ class _MotionCard extends StatelessWidget {
     } else if (!planeReady) {
       hint = 'Zemin düzlemi kestiriliyor… ($planeSamples kare)';
     } else {
-      hint = 'Son 1 s: ileri ${formatSigned(d.forwardM * 100, digits: 1)} cm, '
-          'yan ${formatSigned(d.lateralM * 100, digits: 1)} cm, '
-          'dönüş ${formatSigned(d.yawDeg)}°';
+      hint = 'Yalnız hareket ve yön izlenir; mesafe ve açı ölçülmez.';
     }
 
     return Card(
@@ -367,13 +359,6 @@ class _MotionCard extends StatelessWidget {
             ),
             const SizedBox(height: 8),
             Text(hint, style: const TextStyle(fontSize: 13, color: YtuColors.textMuted, fontFeatures: tabularFigures)),
-            if (known) ...[
-              const SizedBox(height: 4),
-              Text(
-                'Hız ${(d.speedMps * 100).toStringAsFixed(1)} cm/s · açısal ${formatSigned(d.angularDps)}°/s',
-                style: const TextStyle(fontSize: 13, color: YtuColors.textMuted, fontFeatures: tabularFigures),
-              ),
-            ],
             if (history.length > 1) ...[
               const SizedBox(height: 10),
               Wrap(

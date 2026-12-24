@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
@@ -247,19 +246,12 @@ class _TestPageState extends State<TestPage> {
   Widget _overlay() {
     final v = widget.camera.vision;
     final d = v.decision;
-    final trace = _runner.trace;
-    String dist = '—';
-    if (_runner.running && trace != null) {
-      final m = liveDistanceM(trace);
-      if (m != null) dist = '${m.toStringAsFixed(2)} m';
-    }
     return Wrap(
       spacing: 6,
       runSpacing: 6,
       children: [
         PreviewBadge(icon: Icons.directions_run_rounded, text: 'Durum: ${d.state.label}'),
         PreviewBadge(icon: Icons.explore_rounded, text: 'Yön: ${d.direction == MotionDirection.none ? '—' : d.direction.label}'),
-        PreviewBadge(icon: Icons.straighten_rounded, text: dist),
       ],
     );
   }
@@ -410,14 +402,6 @@ class _TestPageState extends State<TestPage> {
         SubTest.o2Left => 'SOLA DÖN',
         _ => 'SAĞA DÖN',
       };
-}
-
-/// Test sırasında başlangıç konumundan anlık uzaklık (m).
-double? liveDistanceM(TestTrace trace) {
-  final poses = [for (final s in trace.poses) if (s.hasPose) s];
-  if (poses.length < 2) return null;
-  final a = poses.first, b = poses.last;
-  return math.sqrt(math.pow(b.x! - a.x!, 2) + math.pow(b.y! - a.y!, 2));
 }
 
 String formatClock(Duration d) {
@@ -664,7 +648,12 @@ class _ResultCard extends StatelessWidget {
             ),
             const SizedBox(height: 10),
             CriteriaTable(criteria: r.criteria),
-            if (r.notMeasured.isNotEmpty)
+            if (r.notMeasured.any((c) => c.id == 'distance' || c.id == 'amount'))
+              const Text(
+                'Mesafe/açı ölçülmedi: karar yön, tepki süresi, durma ve dengeye göredir.',
+                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: YtuColors.warning),
+              ),
+            if (r.notMeasured.any((c) => c.id == 'box_on_robot'))
               const Text(
                 'Uygulama kutuyu ölçmedi: kutunun düşmediğini gözle doğrulayın.',
                 style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: YtuColors.warning),

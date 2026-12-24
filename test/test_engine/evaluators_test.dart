@@ -182,7 +182,7 @@ void main() {
       final t = move(SubTest.o1Forward);
       final e = evaluate(t, endOf(t));
       expect(e.pass, isTrue, reason: why(e));
-      expect(crit(e, 'distance').value!, closeTo(1.0, 0.02));
+      expect(crit(e, 'direction').measured, 'İleri');
     });
 
     test('geri 1,0 m → Ö1.3 GEÇTİ; ileri giderse Ö1.3 KALDI', () {
@@ -192,13 +192,34 @@ void main() {
       expect(crit(evaluate(wrong, endOf(wrong)), 'direction').pass, isFalse);
     });
 
-    test('mesafe sınırları: 0,79 ve 1,21 kalır; 0,81 ve 1,19 geçer', () {
-      for (final (d, ok) in [(0.79, false), (0.81, true), (1.19, true), (1.21, false)]) {
+    test('mesafe ölçülmez: karara girmez, raporda "ölçülmedi" ve sayı yok', () {
+      for (final d in [0.5, 1.0, 1.6]) {
         final t = move(SubTest.o1Forward, distance: d);
         final e = evaluate(t, endOf(t));
-        expect(crit(e, 'distance').pass, ok, reason: '$d m → ${crit(e, 'distance').measured}');
-        expect(e.pass, ok);
+        final c = crit(e, 'distance');
+        expect((c.notMeasured, c.pass, c.value, c.toJson()['pass']), (true, false, null, null));
+        expect(e.pass, isTrue, reason: '$d m: ${why(e)}');
+        expect(e.notMeasured, contains(c));
+        expect(e.measurements.keys, ['reactions']); // yol, konum yazılmaz
+        for (final x in e.criteria.where((x) => x.id == 'direction')) {
+          expect(x.value, isNull);
+          expect(x.measured, 'İleri');
+        }
       }
+    });
+
+    test('yerinde titreme hareket sayılmaz', () {
+      final t = move(SubTest.o1Forward, distance: 0.05);
+      final c = crit(evaluate(t, endOf(t)), 'direction');
+      expect(c.pass, isFalse);
+      expect(c.measured, 'hareket yok');
+    });
+
+    test('robot kendisi durmayıp uygulamanın güvenlik DUR\'uyla durduysa kalır', () {
+      final t = move(SubTest.o1Forward, cmds: [cmd(2, source: 'phone'), cmd(6, code: 0, source: 'phone')]);
+      final e = evaluate(t, endOf(t));
+      expect(crit(e, 'final_stop').pass, isFalse);
+      expect(e.pass, isFalse);
     });
 
     test('sonda 3 s durmadan bitirilirse kalır', () {
@@ -330,22 +351,26 @@ void main() {
       expect(crit(evaluate(ok, endOf(ok)), 'reaction').pass, isTrue);
     });
 
-    test('~0,5 m: 0,39 ve 0,61 kalır; 0,41 ve 0,59 geçer', () {
-      for (final (d, ok) in [(0.39, false), (0.41, true), (0.59, true), (0.61, false)]) {
+    test('mesafe ve dönüş açısı ölçülmez; yön doğruysa geçer, tersse ya da hareket yoksa kalır', () {
+      for (final d in [0.3, 0.5, 0.8]) {
         final t = glove(SubTest.o2Forward, distance: d);
         final e = evaluate(t, endOf(t));
-        expect(crit(e, 'amount').pass, ok, reason: '$d → ${crit(e, 'amount').measured}');
+        expect(e.pass, isTrue, reason: '$d m: ${why(e)}');
+        expect(crit(e, 'amount').notMeasured, isTrue);
+        expect(crit(e, 'amount').value, isNull);
       }
-    });
-
-    test('~90°: 74° ve 106° kalır; 76° ve 104° geçer; ters yön kalır', () {
-      for (final (deg, ok) in [(74.0, false), (76.0, true), (104.0, true), (106.0, false)]) {
+      // 180°'yi aşan dönüşte de yön doğru (sağa) okunur.
+      for (final deg in [60.0, 90.0, 220.0]) {
         final t = glove(SubTest.o2Right, deg: deg);
         final e = evaluate(t, endOf(t));
-        expect(crit(e, 'amount').pass, ok, reason: '$deg → ${crit(e, 'amount').measured}');
+        expect(crit(e, 'direction').measured, 'Sağa', reason: '$deg');
+        expect(crit(e, 'direction').pass, isTrue);
+        expect(crit(e, 'amount').notMeasured, isTrue);
       }
       final opposite = glove(SubTest.o2Right, code: 3); // sola döndü
-      expect(crit(evaluate(opposite, endOf(opposite)), 'amount').pass, isFalse);
+      expect(crit(evaluate(opposite, endOf(opposite)), 'direction').pass, isFalse);
+      final little = glove(SubTest.o2Right, deg: 12);
+      expect(crit(evaluate(little, endOf(little)), 'direction').measured, 'hareket yok');
     });
 
     test('DUR gelmezse, telefondan gelirse ya da robot durmazsa kalır', () {
@@ -393,7 +418,7 @@ void main() {
         commands: [cmd(2), cmd(2.4, code: 0)],
       );
       final e = evaluate(t, endOf(t));
-      expect(crit(e, 'amount').pass, isTrue);
+      expect(crit(e, 'direction').pass, isTrue);
       expect(crit(e, 'stop').pass, isFalse, reason: why(e));
     });
 

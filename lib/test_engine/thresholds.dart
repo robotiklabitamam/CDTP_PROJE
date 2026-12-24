@@ -43,9 +43,8 @@ abstract final class Thresholds {
 
   // ------------------------------------------- Ö1.2 / Ö1.3: ~1 m ileri / geri
 
-  /// [ŞARTNAME] Net mesafe aralığı (m), 5.2.
-  static const guidanceMinDistanceM = 0.80;
-  static const guidanceMaxDistanceM = 1.20;
+  // Mesafe ve dönüş açısı bilerek ölçülmez ve karara girmez (raporda "ölçülmedi").
+  // [ŞARTNAME] 5.2 mesafe için 0,8–1,2 m ister; bu, uygulama dışında doğrulanmalıdır.
 
   /// Sonunda en az bu kadar durma.
   static const guidanceFinalStop = Duration(seconds: 3);
@@ -71,8 +70,10 @@ abstract final class Thresholds {
   /// Hareket başlangıcı tek kareden değil, bu kadar ardışık kareden onaylanır.
   static const motionStartConfirmFrames = 2;
 
-  /// Otomatik bitiş için robotun en az bu kadar yol almış olması gerekir (m).
-  static const guidanceMovedM = 0.20;
+  /// "Hareket etti" sayılması için en az yer değiştirme (m) ya da dönüş (°): denge
+  /// titremesinden ayırmak içindir, miktar ölçütü değildir.
+  static const guidanceMovedM = 0.10;
+  static const guidanceMovedYawDeg = 20.0;
 
   /// Otomatik bitiş olmazsa test bu sürede zaman aşımıyla biter.
   static const guidanceTimeout = Duration(seconds: 120);
@@ -85,14 +86,11 @@ abstract final class Thresholds {
   /// Test başladıktan bu kadar sonra (başlangıç konumu ölçülünce) komut gönderilir.
   static const autoDriveDelay = Duration(seconds: 2);
 
-  /// Robot kendisi durmayıp bu yolu aşarsa DUR gönderilir (m).
-  static const autoDriveRunawayM = 1.30;
-
   /// Komuttan sonra bu sürede hareket başlamazsa DUR gönderilip test biter.
   static const autoDriveNoMotion = Duration(seconds: 4);
 
   /// Robot bu sürede hareketini bitirmemişse DUR gönderilir.
-  static const autoDriveMaxTime = Duration(seconds: 15);
+  static const autoDriveMaxTime = Duration(seconds: 12);
 
   /// Güvenlik DUR'undan sonra durduğu ölçülemezse (ör. marker kayıp) test biter.
   static const autoDriveGiveUp = Duration(seconds: 6);
@@ -114,15 +112,6 @@ abstract final class Thresholds {
   static const tiltTestTimeout = Duration(seconds: 90);
 
   // ------------------------------------------------- Ö2: eldiven komutları
-
-  /// Eldivenle ileri/geri: [ŞARTNAME] "yaklaşık 0,5 m". Şartname tolerans vermez;
-  /// Ö1'deki 1 m ± %20 (0,8–1,2 m) oranı bizim seçimimizdir.
-  static const commandMinDistanceM = 0.40;
-  static const commandMaxDistanceM = 0.60;
-
-  /// Dönüş komutunda [ŞARTNAME] "yaklaşık 90°"; ± 15° bizim seçimimizdir.
-  static const commandMinTurnDeg = 75.0;
-  static const commandMaxTurnDeg = 105.0;
 
   /// Hareketin bittiği: robot bu süre boyunca hareketsiz.
   static const afterStopWindow = Duration(seconds: 1);
@@ -148,8 +137,6 @@ abstract final class Thresholds {
         'balance_max_tilt_deg': balanceMaxTiltDeg,
         'balance_baseline_window_s': _s(balanceBaselineWindow),
         'balance_median_window_s': _s(balanceMedianWindow),
-        'guidance_min_distance_m': guidanceMinDistanceM,
-        'guidance_max_distance_m': guidanceMaxDistanceM,
         'guidance_final_stop_s': _s(guidanceFinalStop),
         'stop_max_spread_m': stopMaxSpreadM,
         'stop_max_yaw_spread_deg': stopMaxYawSpreadDeg,
@@ -159,9 +146,9 @@ abstract final class Thresholds {
         'command_baseline_window_s': _s(commandBaselineWindow),
         'motion_start_confirm_frames': motionStartConfirmFrames,
         'guidance_moved_m': guidanceMovedM,
+        'guidance_moved_yaw_deg': guidanceMovedYawDeg,
         'guidance_timeout_s': _s(guidanceTimeout),
         'auto_drive_delay_s': _s(autoDriveDelay),
-        'auto_drive_runaway_m': autoDriveRunawayM,
         'auto_drive_no_motion_s': _s(autoDriveNoMotion),
         'auto_drive_max_time_s': _s(autoDriveMaxTime),
         'tilt_start_deg': tiltStartDeg,
@@ -169,10 +156,6 @@ abstract final class Thresholds {
         'tilt_recovered_packets': tiltRecoveredPackets,
         'tilt_recovery_max_s': _s(tiltRecoveryMax),
         'tilt_test_timeout_s': _s(tiltTestTimeout),
-        'command_min_distance_m': commandMinDistanceM,
-        'command_max_distance_m': commandMaxDistanceM,
-        'command_min_turn_deg': commandMinTurnDeg,
-        'command_max_turn_deg': commandMaxTurnDeg,
         'after_stop_window_s': _s(afterStopWindow),
         'command_motion_max_s': _s(commandMotionMax),
         'command_test_timeout_s': _s(commandTestTimeout),

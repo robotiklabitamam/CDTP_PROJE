@@ -1,6 +1,6 @@
 /// Kalibrasyonsuz ölçüm (uygulama.md 6.2): 80 cm yükseklik, 1 cm marker,
 /// varsayılan odak uzaklığı. Gerçek odak uzaklığı ve yükseklik varsayılandan
-/// farklı olsa da 1 m ve 90° kararı güvenilir olmalı.
+/// farklı olsa da hareket ve yön kararı güvenilir olmalı. Mesafe ve açı ölçülmez.
 library;
 
 import 'dart:io';
@@ -140,16 +140,15 @@ void main() {
           distance: 0.98,
         );
         expect(pass, isTrue, reason: why(c));
-        expect(c['distance']!.value!, closeTo(0.98, 0.03));
-        // ignore: avoid_print
-        print('  ölçülen ${c['distance']!.value!.toStringAsFixed(3)} m (gerçek 0,980)');
+        expect(c['direction']!.measured, 'İleri');
+        expect(c['distance']!.notMeasured, isTrue);
       });
     }
 
     testWidgets('1 m geri doğru sınıflanır', (tester) async {
       final (pass, c, _) = await runTask(tester, SubTest.o1Backward, phone(), y0: 0.49, distance: -0.98);
       expect(pass, isTrue, reason: why(c));
-      expect(c['direction']!.measured, startsWith('Geri'));
+      expect(c['direction']!.measured, 'Geri');
     });
 
     testWidgets('180° düzeltmesi kapalıyken aynı ileri hareket "geri" görünür', (tester) async {
@@ -165,45 +164,40 @@ void main() {
     });
 
     for (final (task, sign) in [(SubTest.o2Left, 1.0), (SubTest.o2Right, -1.0)]) {
-      testWidgets('${task.title}: 90° geçer; 70° ve 110° kalır; işaret doğru', (tester) async {
-        for (final (deg, ok) in [(90.0, true), (78.0, true), (102.0, true), (70.0, false), (110.0, false)]) {
+      testWidgets('${task.title}: dönüş yönü doğru; ters dönüş kalır', (tester) async {
+        for (final (deg, ok) in [(90.0, true), (-90.0, false)]) {
           final (pass, c, _) = await runTask(tester, task, phone(tilt: 10), y0: 0.1, turnDeg: sign * deg);
           expect(pass, ok, reason: '$deg° → ${why(c)}');
-          expect(c['amount']!.value!, closeTo(sign * deg, 2.5));
-          // ignore: avoid_print
-          if (deg == 90) print('  ölçülen ${c['amount']!.value!.toStringAsFixed(1)}° (gerçek ${sign * deg})');
+          expect(c['amount']!.notMeasured, isTrue);
         }
       });
     }
 
-    testWidgets('eldivenle 0,5 m ileri/geri geçer, 0,35 m kalır', (tester) async {
+    testWidgets('eldivenle 0,5 m ileri/geri geçer; ters yön ve hareketsizlik kalır', (tester) async {
       for (final (task, d, ok) in [
         (SubTest.o2Forward, 0.5, true),
         (SubTest.o2Backward, -0.5, true),
-        (SubTest.o2Forward, 0.35, false),
+        (SubTest.o2Forward, -0.5, false),
+        (SubTest.o2Forward, 0.0, false),
       ]) {
         final (pass, c, _) = await runTask(tester, task, phone(), y0: -d / 2, distance: d);
         expect(pass, ok, reason: why(c));
-        expect(c['amount']!.value!, closeTo(d, 0.02));
       }
     });
   });
 
-  testWidgets('karar sınırları: 0,77 ve 1,23 m kalır; 0,83 ve 1,17 m geçer (3 cm marker, 25° eğim)', (tester) async {
-    const s = VisionSettings(markerSizeCm: 3, robotId: 7);
+  testWidgets('3 cm marker, ID 7, 25° eğim: yön doğru, kamera yüksekliği ±10 cm kestirilir', (tester) async {
     for (final fx in [0.70, 0.81]) {
-      for (final (d, ok) in [(0.77, false), (0.83, true), (1.17, true), if (fx < 0.8) (1.23, false)]) {
-        final (pass, c, h) = await runTask(
-          tester,
-          SubTest.o1Forward,
-          phone(fx: fx, tilt: 25, markerCm: 3),
-          y0: -0.06,
-          distance: d,
-          settings: s,
-        );
-        expect(pass, ok, reason: 'fx $fx, $d m → ${why(c)}');
-        expect(h, closeTo(80, 10));
-      }
+      final (pass, c, h) = await runTask(
+        tester,
+        SubTest.o1Forward,
+        phone(fx: fx, tilt: 25, markerCm: 3),
+        y0: -0.06,
+        distance: 1.17,
+        settings: const VisionSettings(markerSizeCm: 3, robotId: 7),
+      );
+      expect(pass, isTrue, reason: 'fx $fx → ${why(c)}');
+      expect(h, closeTo(80, 10));
     }
   });
 

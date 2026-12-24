@@ -25,14 +25,14 @@ Bütün alt testlerde |eğim| > 45° (düşme) olursa alt test kalır. Kutu mark
 | Alt test | GEÇTİ koşulu (hepsi) | Otomatik bitiş |
 |---|---|---|
 | **Ö1.1** 30 s statik denge | süre ≥ 30 s (±2 s), marker en fazla 1 s kaybolur, yer değiştirme < 10 cm, \|eğim\| < 15° | 30 s dolunca |
-| **Ö1.2** ~1 m ileri + 3 s dur | yön ileri, net mesafe 0,8–1,2 m, sonda ≥ 3 s durma | yol alıp 3 s durunca |
-| **Ö1.3** ~1 m geri + 3 s dur | yön geri, net mesafe 0,8–1,2 m, sonda ≥ 3 s durma | yol alıp 3 s durunca |
+| **Ö1.2** ~1 m ileri + 3 s dur | yön ileri, robot kendisi durur ve ≥ 3 s durur | yol alıp 3 s durunca |
+| **Ö1.3** ~1 m geri + 3 s dur | yön geri, robot kendisi durur ve ≥ 3 s durur | yol alıp 3 s durunca |
 
-**Ö1 otomatik:** Ö1.2/Ö1.3'te robotu uygulama sürer: başlangıç konumu ölçülünce (2 s) **tek** İLERİ/GERİ gönderir, robot ~1 m'yi kendisi ölçüp durur. DUR yalnız güvenlik için gider: 4 s içinde hareket yoksa, 1,3 m aşılırsa ya da 15 s'de bitmezse; test elle bitirilirse de önce DUR gider. Bu komutlar "elle komut" sayılmaz (`manual_command_used` false), rapora `auto_drive` olarak yazılır. "Ö1.1 → Ö1.3 otomatik sırayla" açıkken bir alt test bitince 5 s geri sayımla sıradaki başlar; Ö1.4 elle eğme gerektirdiği için sıra orada durur.
+**Ö1 otomatik:** Ö1.2/Ö1.3'te robotu uygulama sürer: başlangıç konumu ölçülünce (2 s) **tek** İLERİ/GERİ gönderir, robot ~1 m'yi kendisi ölçüp durur. DUR yalnız güvenlik için gider: 4 s içinde hareket yoksa ya da 12 s'de bitmezse (bu durumda KALDI); test elle bitirilirse de önce DUR gider. Bu komutlar "elle komut" sayılmaz (`manual_command_used` false), rapora `auto_drive` olarak yazılır. "Ö1.1 → Ö1.3 otomatik sırayla" açıkken bir alt test bitince 5 s geri sayımla sıradaki başlar; Ö1.4 elle eğme gerektirdiği için sıra orada durur.
 | **Ö1.4** ±10° toparlanma | robot ≥ +7° ve ≥ −7°'ye eğik tutulup bırakılır; **ikisinde de** bırakıldıktan sonra 10 s içinde \|eğim\| ≤ 5° (2 ardışık paket) | iki yön ölçülünce |
-| **Ö2.1–2.4** İLERİ / GERİ / SOLA / SAĞA | komut **eldivenden** ve doğru komut; **2 s içinde fiziksel tepki**; ileri/geri 0,4–0,6 m, dönüş 75–105° doğru yöne; **eldivenden DUR** gelir ve robot komuttan sonra en geç 10 s içinde (DUR daha geç gelirse DUR + 2 s) durur; denge korunur | DUR'dan sonra robot durunca |
+| **Ö2.1–2.4** İLERİ / GERİ / SOLA / SAĞA | komut **eldivenden** ve doğru komut; **2 s içinde fiziksel tepki**; hareket doğru yöne; **eldivenden DUR** gelir ve robot komuttan sonra en geç 10 s içinde (DUR daha geç gelirse DUR + 2 s) durur; denge korunur | DUR'dan sonra robot durunca |
 
-Notlar: Tepki süresi, `CMD_EVENT`'in telefona ulaştığı andan robotun 4 cm / 10° oynadığı ana kadardır. Ö1.4 eğimi 1 Hz telemetriden ölçülür (±1 s çözünürlük). "Yaklaşık 0,5 m / 90°" toleransı şartnamede yazmaz: 0,4–0,6 m (Ö1'deki 1 m ± %20 ile aynı oran) ve 75–105° bizim seçimimizdir (`thresholds.dart`). El düzelince gelen DUR robotun ölçülü hareketini kesmediği için durma süresi komuttan sayılır.
+Notlar: Tepki süresi, `CMD_EVENT`'in telefona ulaştığı andan robotun 4 cm / 10° oynadığı ana kadardır. Ö1.4 eğimi 1 Hz telemetriden ölçülür (±1 s çözünürlük). **Mesafe ve dönüş açısı ölçülmez** ve karara girmez; raporda `pass: null` ve `not_measured` ile "ölçülmedi" yazılır. Şartname 5.2 uygulamanın mesafeyi (0,8–1,2 m) ölçmesini ister: bu madde uygulama dışında (ör. şerit metre) doğrulanmalıdır. El düzelince gelen DUR robotun ölçülü hareketini kesmediği için durma süresi komuttan sayılır.
 
 ## Kayıtlar ve değiştirilemezlik (lib/records)
 
@@ -72,4 +72,4 @@ assets/images/ ytu_logo.webp
 
 Robot marker'ı üst yüzeye **yere paralel** yapıştırılır. Robotun önü marker'ın alt kenarındaysa (şu anki robot) "Marker ters takılı" açık kalır. Önizlemede çizgi robotun önünü göstermelidir (kırmızı nokta = marker'ın sol üst köşesi).
 
-80 cm'den dik bakışta görüş ≈ 105 × 59 cm: 1 m ancak sığar. Rahat ölçüm için aynı ID'yi ≥ 3 cm basıp (kenarı uygulamaya girin) kamerayı 1 m'ye çıkarın ya da gidiş yönüne ~25° eğin (bkz. `uygulama.md` 6.2).
+Robot hareketin sonunda da kadrajda kalmalıdır (durma buradan anlaşılır). 80 cm'den dik bakışta görüş ≈ 105 × 59 cm: 1 m ancak sığar. Rahat izleme için aynı ID'yi ≥ 3 cm basıp (kenarı uygulamaya girin) kamerayı 1 m'ye çıkarın ya da gidiş yönüne ~25° eğin (bkz. `uygulama.md` 6.2).

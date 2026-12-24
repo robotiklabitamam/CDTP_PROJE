@@ -1,7 +1,9 @@
 import 'package:cdtp_robot_app/ble/fake_robot_link.dart';
 import 'package:cdtp_robot_app/ble/robot_link.dart';
 import 'package:cdtp_robot_app/main.dart';
+import 'package:cdtp_robot_app/test_engine/test_trace.dart';
 import 'package:cdtp_robot_app/ui/pages/control_page.dart';
+import 'package:cdtp_robot_app/ui/widgets/result_view.dart';
 import 'package:cdtp_robot_app/vision/vision_settings.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -255,5 +257,61 @@ void main() {
     await tester.scrollUntilVisible(find.textContaining('robot marker\'ı (ID 7)'), -200, scrollable: find.byType(Scrollable).first);
     await tester.tap(find.widgetWithText(NavigationDestination, 'Kontrol'));
     await tester.pump();
+  });
+
+  // Kabul aralığı ya da ölçülen mesafe/açı: "0,8–1,2 m", "75–105°", "0,98 m", "12 cm"…
+  final rangeText = RegExp(r'0[.,]8.{0,3}1[.,]2|0[.,]4.{0,3}0[.,]6|75.{0,3}105|72.{0,3}108');
+  Iterable<String> texts(WidgetTester tester) => tester
+      .widgetList<RichText>(find.byType(RichText, skipOffstage: false))
+      .map((w) => w.text.toPlainText());
+
+  testWidgets('arayüzde mesafe/açı aralığı yazmaz (bütün sekmeler ve alt testler)', (tester) async {
+    await pumpApp(tester);
+    tester.view.physicalSize = const Size(1170, 12000); // hepsi tek seferde kurulsun
+    await tester.pump();
+    void check(String where) {
+      for (final t in texts(tester)) {
+        expect(rangeText.hasMatch(t), isFalse, reason: '$where: $t');
+      }
+    }
+
+    for (final tab in ['Kontrol', 'Kayıtlar', 'Debug', 'Test']) {
+      await tester.tap(find.widgetWithText(NavigationDestination, tab));
+      await tester.pump(const Duration(milliseconds: 300));
+      check(tab);
+    }
+    for (final g in TestGroup.values.where((g) => g.implemented)) {
+      await tester.tap(find.text('${g.code} · ${g.title}'));
+      await tester.pump();
+      for (final t in g.subtests) {
+        await tester.tap(find.text(t.title).first);
+        await tester.pump();
+        expect(texts(tester).any((x) => x.contains(t.criteria)), isTrue, reason: t.code);
+        check(t.code);
+      }
+    }
+    await tester.tap(find.widgetWithText(NavigationDestination, 'Kontrol'));
+    await tester.pump();
+  });
+
+  testWidgets('sonuç tablosu: aralık, mesafe ve açı yok; "ölçülmedi" var (eski kayıtlar dahil)', (tester) async {
+    const criteria = [
+      Criterion(id: 'direction', label: 'Hareket yönü', measured: 'İleri (98 cm)', threshold: 'İleri', pass: true),
+      Criterion(id: 'distance', label: 'Net mesafe', measured: '0,98 m', threshold: '0,8–1,2 m', pass: true),
+      Criterion(id: 'amount', label: 'Dönüş açısı', measured: '60° sola', threshold: '72–108° sola', pass: false),
+      Criterion(id: 'displacement', label: 'Yer değiştirme', measured: '3,1 cm', threshold: '< 10 cm', pass: true),
+      Criterion(id: 'final_stop', label: 'Sonda durma', measured: 'oynama 1,2 cm', threshold: '≤ 4 cm', pass: true),
+      Criterion(id: 'reaction', label: 'Tepki', measured: '0,62 s', threshold: '< 2 s', pass: true),
+      Criterion.notMeasured(id: 'distance', label: 'Mesafe', measured: 'ölçülmedi', threshold: 'hedef ~1 m'),
+    ];
+    await tester.pumpWidget(const MaterialApp(home: Scaffold(body: CriteriaTable(criteria: criteria))));
+    final all = texts(tester).toList();
+    for (final t in all) {
+      expect(RegExp(r'\d\s*(cm|m\b|°)').hasMatch(t), isFalse, reason: t);
+    }
+    expect(all, contains('İleri'));
+    expect(all, contains('sağlanmadı'));
+    expect(all, contains('0,62 s  ·  eşik < 2 s'));
+    expect(all, contains('ölçülmedi · sonuca katılmadı'));
   });
 }

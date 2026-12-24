@@ -96,38 +96,31 @@ Evaluation evaluateLinearMove(TestTrace trace, Duration duration, {required bool
   final start = _baselinePose(trace);
   final end = _medianPose(_posesIn(trace, duration - Thresholds.guidanceFinalStop, duration)) ?? _lastPose(trace);
 
-  double? net, along;
-  if (start != null && end != null) {
-    final dx = end.x - start.x, dy = end.y - start.y;
-    net = math.sqrt(dx * dx + dy * dy);
-    along = _along(start, dx, dy);
-  }
-  final wantLabel = forward ? 'İleri' : 'Geri';
-  final gotForward = along == null ? null : along >= 0;
+  // Mesafe ölçülmez; yalnız hareket var mı ve hangi yöne, ona bakılır.
+  final along = start == null || end == null ? null : _along(start, end.x - start.x, end.y - start.y);
   criteria.add(Criterion(
     id: 'direction',
     label: 'Hareket yönü',
-    measured: gotForward == null ? 'ölçülemedi' : '${gotForward ? 'İleri' : 'Geri'} (${_f(along! * 100, 0)} cm)',
-    threshold: wantLabel,
-    pass: gotForward == forward && net != null && net > 0,
-    value: along,
+    measured: _moveText(along, 'İleri', 'Geri', Thresholds.guidanceMovedM),
+    threshold: forward ? 'İleri' : 'Geri',
+    pass: along != null && (forward ? along : -along) >= Thresholds.guidanceMovedM,
   ));
-  criteria.add(Criterion(
+  criteria.add(const Criterion.notMeasured(
     id: 'distance',
-    label: 'Net mesafe',
-    measured: net == null ? 'ölçülemedi' : '${_f(net, 2)} m',
-    threshold: '${_f(Thresholds.guidanceMinDistanceM, 1)}–${_f(Thresholds.guidanceMaxDistanceM, 1)} m',
-    pass: net != null && net >= Thresholds.guidanceMinDistanceM && net <= Thresholds.guidanceMaxDistanceM,
-    value: net,
+    label: 'Mesafe',
+    measured: 'ölçülmedi',
+    threshold: 'hedef ~1 m',
   ));
 
+  // Robot 1 m'yi bitirip kendisi durmalı; telefondan (güvenlik) DUR gittiyse durmuş sayılmaz.
+  final forced = trace.commands.any((c) => c.code == 0 && c.source == 'phone');
   final stop = _stopSpread(trace, duration);
   criteria.add(Criterion(
     id: 'final_stop',
     label: 'Sonda durma (${_f(secondsOf(Thresholds.guidanceFinalStop), 0)} s)',
-    measured: _spreadText(stop),
+    measured: forced ? 'robot kendisi durmadı, DUR ile durduruldu' : _spreadText(stop),
     threshold: '≤ ${_f(Thresholds.stopMaxSpreadM * 100, 0)} cm',
-    pass: stop != null && stop <= Thresholds.stopMaxSpreadM,
+    pass: !forced && stop != null && stop <= Thresholds.stopMaxSpreadM,
     value: stop == null || stop.isInfinite ? null : stop,
   ));
 
@@ -138,10 +131,6 @@ Evaluation evaluateLinearMove(TestTrace trace, Duration duration, {required bool
     pass: !criteria.any((c) => c.failed),
     criteria: criteria,
     measurements: {
-      'start': start?.toJson(),
-      'end': end?.toJson(),
-      'net_distance_m': net,
-      'along_heading_m': along,
       'reactions': _reactions(trace),
     },
   );
@@ -358,7 +347,7 @@ Evaluation evaluateGloveCommand(TestTrace trace, Duration duration) {
     value: reaction == null ? null : secondsOf(reaction),
   ));
 
-  // 3. Hareket miktarı: ~0,5 m ya da ~90°, robot durduktan sonra ölçülür.
+  // 3. Hareket yönü. Mesafe ve dönüş açısı ölçülmez.
   final base = command == null
       ? null
       : _medianPose(_posesIn(trace, command.t - Thresholds.commandBaselineWindow, command.t)) ??
@@ -366,42 +355,27 @@ Evaluation evaluateGloveCommand(TestTrace trace, Duration duration) {
           _baselinePose(trace);
   final end = _medianPose(_posesIn(trace, duration - Thresholds.afterStopWindow, duration)) ??
       _lastPose(trace);
-  Criterion amount;
-  Object? measuredValue;
-  if (turn) {
-    final yawDeg = base == null || end == null ? null : _wrap(end.yaw - base.yaw) * 180 / math.pi;
-    measuredValue = yawDeg;
-    final left = want == 0x03;
-    final ok = yawDeg != null &&
-        (left ? yawDeg > 0 : yawDeg < 0) &&
-        yawDeg.abs() >= Thresholds.commandMinTurnDeg &&
-        yawDeg.abs() <= Thresholds.commandMaxTurnDeg;
-    amount = Criterion(
-      id: 'amount',
-      label: 'Dönüş açısı',
-      measured: yawDeg == null ? 'ölçülemedi' : '${_f(yawDeg.abs(), 0)}° ${yawDeg >= 0 ? 'sola' : 'sağa'}',
-      threshold: '${_f(Thresholds.commandMinTurnDeg, 0)}–${_f(Thresholds.commandMaxTurnDeg, 0)}° ${left ? 'sola' : 'sağa'}',
-      pass: ok,
-      value: yawDeg,
-    );
-  } else {
-    final along = base == null || end == null ? null : _along(base, end.x - base.x, end.y - base.y);
-    measuredValue = along;
-    final fwd = want == 0x01;
-    final ok = along != null &&
-        (fwd ? along > 0 : along < 0) &&
-        along.abs() >= Thresholds.commandMinDistanceM &&
-        along.abs() <= Thresholds.commandMaxDistanceM;
-    amount = Criterion(
-      id: 'amount',
-      label: 'Gidilen mesafe',
-      measured: along == null ? 'ölçülemedi' : '${_f(along.abs(), 2)} m ${along >= 0 ? 'ileri' : 'geri'}',
-      threshold: '${_f(Thresholds.commandMinDistanceM, 1)}–${_f(Thresholds.commandMaxDistanceM, 1)} m ${fwd ? 'ileri' : 'geri'}',
-      pass: ok,
-      value: along,
-    );
-  }
-  criteria.add(amount);
+  final moved = base == null || end == null
+      ? null
+      : turn
+          ? _turnedDeg(trace, base, command!.t, duration)
+          : _along(base, end.x - base.x, end.y - base.y);
+  final min = turn ? Thresholds.guidanceMovedYawDeg : Thresholds.guidanceMovedM;
+  final (positive, negative) = turn ? ('Sola', 'Sağa') : ('İleri', 'Geri');
+  final wantPositive = want == 0x01 || want == 0x03;
+  criteria.add(Criterion(
+    id: 'direction',
+    label: turn ? 'Dönüş yönü' : 'Hareket yönü',
+    measured: _moveText(moved, positive, negative, min),
+    threshold: wantPositive ? positive : negative,
+    pass: moved != null && (wantPositive ? moved : -moved) >= min,
+  ));
+  criteria.add(Criterion.notMeasured(
+    id: 'amount',
+    label: turn ? 'Dönüş açısı' : 'Mesafe',
+    measured: 'ölçülmedi',
+    threshold: turn ? 'hedef ~90°' : 'hedef ~0,5 m',
+  ));
 
   // 4. DUR (eldivenden) ve hareketin zamanında bitmesi.
   final spread = _windowSpread(trace, duration - Thresholds.afterStopWindow, duration);
@@ -441,9 +415,6 @@ Evaluation evaluateGloveCommand(TestTrace trace, Duration duration) {
     criteria: criteria,
     measurements: {
       'expected_command': wantLabel,
-      'start': base?.toJson(),
-      'end': end?.toJson(),
-      'amount': measuredValue,
       'reactions': _reactions(trace),
     },
   );
@@ -464,13 +435,35 @@ EndReason? _autoEndGloveCommand(TestTrace trace, Duration now) {
   final cur = _medianPose(_posesIn(trace, now - Thresholds.balanceMedianWindow, now));
   final moved = base != null &&
       cur != null &&
-      (_dist(base, cur) >= Thresholds.guidanceMovedM || _wrap(cur.yaw - base.yaw).abs() * 180 / math.pi >= 45);
+      (_dist(base, cur) >= Thresholds.guidanceMovedM ||
+          _turnedDeg(trace, base, command.t, now).abs() >= Thresholds.guidanceMovedYawDeg);
   if (moved) {
     final spread = _windowSpread(trace, now - Thresholds.afterStopWindow, now);
     if (spread != null && spread <= Thresholds.stopMaxSpreadM) return EndReason.robotStopped;
   }
   return giveUp ? EndReason.timeout : null;
 }
+
+/// [from]–[to] arasında robotun döndüğü yön ve miktar (°, + = sola). Kareden
+/// kareye toplanır; bu yüzden 180°'yi aşan dönüşte de yön doğru kalır.
+double _turnedDeg(TestTrace trace, _P base, Duration from, Duration to) {
+  var sum = 0.0, last = base.yaw;
+  for (final s in trace.poses) {
+    if (!s.hasPose || s.t <= from || s.t > to) continue;
+    sum += _wrap(s.yaw! - last);
+    last = s.yaw!;
+  }
+  return sum * 180 / math.pi;
+}
+
+/// Yön kriterinin metni: miktar yazılmaz.
+String _moveText(double? v, String positive, String negative, double min) => v == null
+    ? 'ölçülemedi'
+    : v.abs() < min
+        ? 'hareket yok'
+        : v > 0
+            ? positive
+            : negative;
 
 /// Hareketin en geç bitmesi gereken an.
 Duration _settleLimit(CommandSample command, CommandSample stop) {
