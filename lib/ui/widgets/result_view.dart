@@ -58,9 +58,17 @@ class CriteriaTable extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Icon(
-                  c.pass ? Icons.check_circle_rounded : Icons.cancel_rounded,
+                  c.notMeasured
+                      ? Icons.visibility_off_rounded
+                      : c.pass
+                      ? Icons.check_circle_rounded
+                      : Icons.cancel_rounded,
                   size: 20,
-                  color: c.pass ? YtuColors.ok : YtuColors.danger,
+                  color: c.notMeasured
+                      ? YtuColors.textMuted
+                      : c.pass
+                      ? YtuColors.ok
+                      : YtuColors.danger,
                 ),
                 const SizedBox(width: 10),
                 Expanded(
@@ -69,7 +77,9 @@ class CriteriaTable extends StatelessWidget {
                     children: [
                       Text(c.label, style: const TextStyle(fontWeight: FontWeight.w700, color: YtuColors.navy)),
                       Text(
-                        '${c.measured}  ·  eşik ${c.threshold}',
+                        c.notMeasured
+                            ? '${c.measured} · sonuca katılmadı'
+                            : '${c.measured}  ·  eşik ${c.threshold}',
                         style: const TextStyle(fontSize: 12, color: YtuColors.textMuted, fontFeatures: tabularFigures),
                       ),
                     ],

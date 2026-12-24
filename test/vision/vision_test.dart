@@ -6,6 +6,7 @@ import 'package:cdtp_robot_app/vision/marker_pose.dart';
 import 'package:cdtp_robot_app/vision/motion_analyzer.dart';
 import 'package:cdtp_robot_app/vision/robot_tracker.dart';
 import 'package:cdtp_robot_app/vision/vision_config.dart';
+import 'package:cdtp_robot_app/vision/vision_settings.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'synthetic_scene.dart';
@@ -88,7 +89,10 @@ void main() {
 
     test('zemin düzlemi: öteleme ve dönüş doğru ölçülüyor', () {
       final scene = SyntheticScene();
-      final tracker = RobotTracker(fxPerWidth: scene.f / scene.width);
+      final tracker = RobotTracker(
+        fxPerWidth: scene.f / scene.width,
+        settings: const VisionSettings(markerReversed: false), // sahnede marker düz
+      );
       final rng = math.Random(7);
       // Düzlem kestirimi için robot birkaç saniye dolaşır.
       for (var i = 0; i < 60; i++) {
@@ -122,7 +126,10 @@ void main() {
     /// 10 Hz kare, 1,2 s boyunca; robot durumu zamana göre fonksiyonla verilir.
     MotionDecision run((double, double, double) Function(double t) robot, {int seed = 1}) {
       final rng = math.Random(seed);
-      final tracker = RobotTracker(fxPerWidth: scene.f / scene.width);
+      final tracker = RobotTracker(
+        fxPerWidth: scene.f / scene.width,
+        settings: const VisionSettings(markerReversed: false), // sahnede marker düz
+      );
       // Önce 2 s: robot başlangıç noktasında dengede (düzlem kestirimi oluşur).
       final (x0, y0, h0) = robot(0);
       for (var i = 0; i < 20; i++) {

@@ -6,14 +6,14 @@ import '../../ble/robot_link.dart';
 import '../../vision/calibration_store.dart';
 import '../../vision/camera_session.dart';
 import '../../vision/motion_analyzer.dart';
-import '../../vision/vision_config.dart';
 import '../../vision/vision_pipeline.dart';
 import '../theme.dart';
+import '../widgets/aruco_settings_card.dart';
 import '../widgets/camera_view.dart';
 import '../widgets/status_bar.dart' show formatSigned;
 
 /// 4. sekme (geçici): telefon kamerasını açar, ArUco marker'larını (DICT_4X4_50,
-/// 1 cm) tespit eder ve robotun (ID 0) hareketini 1 Hz'de sınıflandırır.
+/// tespit eder ve robotun hareketini 1 Hz'de sınıflandırır.
 ///
 /// Kamera [CameraSession] ile Test sekmesiyle paylaşılır; HomeShell yalnızca
 /// bu sekme (ya da Test sekmesi) görünürken açık tutar.
@@ -103,9 +103,12 @@ class DebugPage extends StatelessWidget {
           streamError: camera.streamError,
         ),
         const SizedBox(height: 12),
+        ArucoSettingsCard(vision: _vision, enabled: !camera.recording),
+        const SizedBox(height: 12),
         _MotionCard(
           decision: d,
-          robotVisible: v.isVisible(VisionConfig.robotId),
+          robotId: v.settings.robotId,
+          robotVisible: v.robotVisible,
           planeReady: planeReady,
           planeSamples: v.tracker.plane.sampleCount,
           history: v.history.toList(),
@@ -113,13 +116,13 @@ class DebugPage extends StatelessWidget {
         ),
         const SizedBox(height: 12),
         _ValueSection(
-          title: 'ArUco (DICT_4X4_50, 1 cm)',
+          title: 'ArUco (DICT_4X4_50)',
           icon: Icons.qr_code_2_rounded,
           values: [
-            for (final id in const [VisionConfig.robotId, VisionConfig.boxId, VisionConfig.chargerId])
-              ('ID $id · ${VisionConfig.markerName(id)}', v.isVisible(id) ? 'Görünüyor' : 'Yok'),
-            ('Kenar (ID 0)', robot == null ? '—' : '${robot.meanSidePx.toStringAsFixed(1)} px'),
-            ('Mesafe (ID 0)', dist == null ? '—' : '${(dist * 100).toStringAsFixed(0)} cm'),
+            ('Robot (ID ${v.settings.robotId})', v.robotVisible ? 'Görünüyor' : 'Yok'),
+            if (v.settings.boxId case final int id) ('Kutu (ID $id)', v.isVisible(id) ? 'Görünüyor' : 'Yok'),
+            ('Kenar', robot == null ? '—' : '${robot.meanSidePx.toStringAsFixed(1)} px'),
+            ('Mesafe', dist == null ? '—' : '${(dist * 100).toStringAsFixed(0)} cm'),
             ('Zemin x', ground == null ? '—' : cm(ground.x)),
             ('Zemin y', ground == null ? '—' : cm(ground.y)),
             ('Yön açısı', ground == null ? '—' : '${formatSigned(ground.yaw * 180 / math.pi)}°'),
@@ -231,7 +234,7 @@ class _CalibrationCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = calibration;
     final text = c == null
-        ? 'Kalibre edilmedi — mesafeler kaba tahmin.'
+        ? 'Yapılmadı (gerekmez): iPhone için varsayılan odak uzaklığı kullanılıyor.'
         : 'fx = ${c.fxPx.toStringAsFixed(0)} px  ·  ${c.distanceCm.toStringAsFixed(0)} cm\'de, '
             'kenar ${c.sidePx.toStringAsFixed(1)} px';
     return Card(
@@ -245,12 +248,12 @@ class _CalibrationCard extends StatelessWidget {
                 Icon(
                   c == null ? Icons.straighten_rounded : Icons.verified_rounded,
                   size: 18,
-                  color: c == null ? YtuColors.warning : YtuColors.ok,
+                  color: c == null ? YtuColors.gold : YtuColors.ok,
                 ),
                 const SizedBox(width: 8),
                 const Expanded(
                   child: Text(
-                    'Kamera kalibrasyonu',
+                    'Kamera kalibrasyonu (isteğe bağlı)',
                     style: TextStyle(fontWeight: FontWeight.w700, color: YtuColors.navy),
                   ),
                 ),
@@ -279,6 +282,7 @@ class _CalibrationCard extends StatelessWidget {
 class _MotionCard extends StatelessWidget {
   const _MotionCard({
     required this.decision,
+    required this.robotId,
     required this.robotVisible,
     required this.planeReady,
     required this.planeSamples,
@@ -287,6 +291,7 @@ class _MotionCard extends StatelessWidget {
   });
 
   final MotionDecision decision;
+  final int robotId;
   final bool robotVisible;
   final bool planeReady;
   final int planeSamples;
@@ -311,7 +316,7 @@ class _MotionCard extends StatelessWidget {
     final known = d.state != MotionState.unknown;
     final String hint;
     if (!robotVisible) {
-      hint = 'ID 0 (robot) görünmüyor.';
+      hint = 'ID $robotId (robot) görünmüyor.';
     } else if (!planeReady) {
       hint = 'Zemin düzlemi kestiriliyor… ($planeSamples kare)';
     } else {
@@ -332,7 +337,7 @@ class _MotionCard extends StatelessWidget {
                 const SizedBox(width: 8),
                 const Expanded(
                   child: Text(
-                    'Hareket (ID 0, 1 Hz)',
+                    'Hareket (1 Hz)',
                     style: TextStyle(fontWeight: FontWeight.w700, color: YtuColors.navy),
                   ),
                 ),

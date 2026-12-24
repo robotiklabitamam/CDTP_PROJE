@@ -7,6 +7,7 @@
 // Seri port (115200 baud) komutları:
 //   c          şarj bitini değiştir
 //   g0 … g4    eldivenden komut gelmiş gibi davran (rastgele 50–300 ms gecikme)
+//   e          eldiven bağlı/değil (bağlıyken telefonun hareket komutları reddedilir)
 //   t<sayı>    eğimi sabitle (×100), örn. t1500 = 15°; "t" tek başına serbest bırakır
 #include <Arduino.h>
 
@@ -22,7 +23,16 @@ const char* const kCmdNames[] = {"DUR", "ILERI", "GERI", "SOLA DON", "SAGA DON"}
 
 float gBattery = 100.0f;
 bool gCharging = false;
-bool gMotorsEnabled = true;  // açılışta robot açık
+bool gMotorsEnabled = false;  // gerçek robot gibi kapalı açılır; telefondan AÇ beklenir
+bool gGloveActive = false;
+int16_t gTilt = 0;  // telemetriye yazılan son eğim (×100)
+
+constexpr int16_t kPowerOnMaxTilt = 2000;  // AÇ yalnız |eğim| < 20° iken kabul edilir
+
+// Tek komut = tek ölçülü hareket: telefon 1 m, eldiven 0,5 m, dönüş 90°.
+// Demo yalnız süreyi sayar ve bitince seri porta yazar.
+uint8_t gMotion = 0;
+uint32_t gMotionEnd = 0;
 bool gTiltForced = false;
 int16_t gForcedTilt = 0;
 
@@ -46,6 +56,13 @@ const char* cmdName(uint8_t cmd) {
   return "?";
 }
 
+void startMotion(uint8_t cmd, bool glove) {
+  const bool turn = cmd == ble_link::CMD_LEFT || cmd == ble_link::CMD_RIGHT;
+  gMotion = cmd;
+  gMotionEnd = millis() + (turn ? 3500 : glove ? 3000 : 5500);
+  Serial.printf("[hareket] %s %s\n", cmdName(cmd), turn ? "90 derece" : glove ? "0.5 m" : "1 m");
+}
+
 // Telefondan gelen komut (ble_link::loop() içinden, ana döngü bağlamında).
 void onPhoneCommand(uint8_t cmd) {
   // TODO(robot): motor/denge firmware'ine burada iletilecek. KAPAT'ta
@@ -53,13 +70,24 @@ void onPhoneCommand(uint8_t cmd) {
   uint8_t status = ble_link::ST_APPLIED;
   if (cmd == ble_link::CMD_POWER_OFF) {
     gMotorsEnabled = false;
+    gMotion = 0;
   } else if (cmd == ble_link::CMD_POWER_ON) {
-    gMotorsEnabled = true;
-  } else if (ble_link::isMotionCommand(cmd) && !gMotorsEnabled) {
-    status = ble_link::ST_REJECTED;  // robot kapalı
+    if (abs(gTilt) < kPowerOnMaxTilt) {
+      gMotorsEnabled = true;
+    } else {
+      status = ble_link::ST_REJECTED;  // robot yatık
+    }
+  } else if (ble_link::isMotionCommand(cmd)) {
+    if (!gMotorsEnabled || gGloveActive || cmd == gMotion) {
+      status = ble_link::ST_REJECTED;  // kapalı, kumanda eldivende ya da aynı hareket sürüyor
+    } else {
+      startMotion(cmd, false);
+    }
+  } else if (cmd == ble_link::CMD_STOP) {
+    gMotion = 0;
   }
   Serial.printf("[telefon] komut 0x%02x (%s)%s\n", cmd, cmdName(cmd),
-                status == ble_link::ST_REJECTED ? " reddedildi: robot kapali" : "");
+                status == ble_link::ST_REJECTED ? " reddedildi (kapali, yatik, eldiven bagli ya da hareket suruyor)" : "");
   blink();
   ble_link::notifyCommandEvent(cmd, ble_link::SRC_PHONE, status);
 }
@@ -68,12 +96,20 @@ void handleLine(const char* s) {
   if (s[0] == 'c' && s[1] == '\0') {
     gCharging = !gCharging;
     Serial.printf("sarj: %s\n", gCharging ? "evet" : "hayir");
+  } else if (s[0] == 'e' && s[1] == '\0') {
+    gGloveActive = !gGloveActive;
+    Serial.printf("eldiven: %s\n", gGloveActive ? "bagli" : "bagli degil");
   } else if (s[0] == 'g' && s[1] >= '0' && s[1] <= '4' && s[2] == '\0') {
     uint8_t cmd = s[1] - '0';
     uint16_t latency = random(50, 301);
     Serial.printf("[eldiven] komut %u (%s), gecikme %u ms\n", cmd, cmdName(cmd), latency);
     blink();
-    ble_link::notifyCommandEvent(cmd, ble_link::SRC_GLOVE, ble_link::ST_APPLIED, latency);
+    // Eldivende DUR (el düzeldi) süren hareketi kesmez; robot mesafeyi tamamlar.
+    const bool motion = ble_link::isMotionCommand(cmd);
+    const bool ok = !motion || gMotorsEnabled;
+    if (motion && ok) startMotion(cmd, true);
+    ble_link::notifyCommandEvent(cmd, ble_link::SRC_GLOVE,
+                                 ok ? ble_link::ST_APPLIED : ble_link::ST_REJECTED, latency);
   } else if (s[0] == 't') {
     if (s[1] == '\0') {
       gTiltForced = false;
@@ -84,7 +120,7 @@ void handleLine(const char* s) {
       Serial.printf("egim: %.2f derece\n", gForcedTilt / 100.0f);
     }
   } else if (s[0] != '\0') {
-    Serial.println("komutlar: c | g0..g4 | t<x100> | t");
+    Serial.println("komutlar: c | e | g0..g4 | t<x100> | t");
   }
 }
 
@@ -118,7 +154,7 @@ void setup() {
 
   ble_link::begin("CDTP-ROBOT");
   ble_link::onCommand(onPhoneCommand);
-  Serial.println("CDTP-ROBOT hazir, advertise ediliyor. Komutlar: c | g0..g4 | t<x100>");
+  Serial.println("CDTP-ROBOT hazir, advertise ediliyor. Komutlar: c | e | g0..g4 | t<x100>");
 }
 
 void loop() {
@@ -135,7 +171,13 @@ void loop() {
     gLastTelemetryMs = now;
     uint8_t pct = static_cast<uint8_t>(gBattery);
     uint16_t mv = 6400 + pct * 18;  // 2S Li-ion kabaca
-    ble_link::setTelemetry(pct, gCharging, dummyTilt(now), mv, gMotorsEnabled, false);
+    gTilt = dummyTilt(now);
+    ble_link::setTelemetry(pct, gCharging, gTilt, mv, gMotorsEnabled, false);
+  }
+
+  if (gMotion != 0 && static_cast<int32_t>(now - gMotionEnd) >= 0) {
+    Serial.printf("[hareket] %s bitti\n", cmdName(gMotion));
+    gMotion = 0;
   }
 
   if (gLedOffAt != 0 && static_cast<int32_t>(now - gLedOffAt) >= 0) {

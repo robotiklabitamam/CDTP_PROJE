@@ -31,21 +31,21 @@ enum TestGroup {
 /// Alt test: geçti = 5, kaldı = 0 (ara puan yok).
 enum SubTest {
   o1Balance(TestGroup.o1, 1, 'o1_static_balance', '30 s statik denge',
-      'Robot 30 s dengede kalır: yer değiştirme < 10 cm, |eğim| < 15°, kutu üzerinde.'),
+      'Robot 30 s dengede kalır: yer değiştirme < 10 cm, |eğim| < 15°.'),
   o1Forward(TestGroup.o1, 2, 'o1_forward', '~1 m ileri + 3 s dur',
-      'Robot ileri 0,8–1,2 m gider ve en az 3 s durur. Kutu düşmez.'),
+      'Robot ileri 0,8–1,2 m gider ve en az 3 s durur.'),
   o1Backward(TestGroup.o1, 3, 'o1_backward', '~1 m geri + 3 s dur',
-      'Robot geri 0,8–1,2 m gider ve en az 3 s durur. Kutu düşmez.'),
+      'Robot geri 0,8–1,2 m gider ve en az 3 s durur.'),
   o1TiltRecovery(TestGroup.o1, 4, 'o1_tilt_recovery', '±10° eğimden toparlanma',
       'Robot önce ~+10°, sonra ~−10° eğilip bırakılır; her ikisinde de 10 s içinde dengeyi bulur.'),
   o2Forward(TestGroup.o2, 1, 'o2_forward', 'İLERİ komutu',
-      'Eldivenden İLERİ → 2 s içinde tepki, ~0,5 m ileri, ardından DUR ile durur, denge korunur.'),
+      'Eldivenden İLERİ → 2 s içinde tepki, ~0,5 m (0,4–0,6) ileri, DUR ile durur, denge korunur.'),
   o2Backward(TestGroup.o2, 2, 'o2_backward', 'GERİ komutu',
-      'Eldivenden GERİ → 2 s içinde tepki, ~0,5 m geri, ardından DUR ile durur, denge korunur.'),
+      'Eldivenden GERİ → 2 s içinde tepki, ~0,5 m (0,4–0,6) geri, DUR ile durur, denge korunur.'),
   o2Left(TestGroup.o2, 3, 'o2_left', 'SOLA DÖN komutu',
-      'Eldivenden SOLA DÖN → 2 s içinde tepki, ~90° sola, ardından DUR ile durur, denge korunur.'),
+      'Eldivenden SOLA DÖN → 2 s içinde tepki, ~90° (75–105) sola, DUR ile durur, denge korunur.'),
   o2Right(TestGroup.o2, 4, 'o2_right', 'SAĞA DÖN komutu',
-      'Eldivenden SAĞA DÖN → 2 s içinde tepki, ~90° sağa, ardından DUR ile durur, denge korunur.');
+      'Eldivenden SAĞA DÖN → 2 s içinde tepki, ~90° (75–105) sağa, DUR ile durur, denge korunur.');
 
   const SubTest(this.group, this.no, this.id, this.title, this.criteria);
 
@@ -96,7 +96,7 @@ enum EndReason {
   markerLost('marker_lost', 'Robot marker\'ı 1 s\'den uzun görünmedi'),
   boxDropped('box_dropped', 'Kutu düştü'),
   timeout('timeout', 'Zaman aşımı'),
-  autoDriveFailed('auto_drive_failed', 'Otomatik sürüş başarısız (komut gitmedi ya da robot hareket etmedi)'),
+  autoDriveFailed('auto_drive_failed', 'Otomatik sürüş başarısız (komut gitmedi, reddedildi ya da robot hareket etmedi)'),
   aborted('aborted', 'Test yarıda kesildi');
 
   const EndReason(this.id, this.label);
@@ -131,6 +131,18 @@ class PoseSample {
   /// (x = sağ, y = ileri), m. İki marker da görünmüyorsa null.
   final double? boxRelX;
   final double? boxRelY;
+
+  /// Aynı kare, yeniden hesaplanmış zemin pozuyla.
+  PoseSample withPose(double x, double y, double yaw) => PoseSample(
+        t: t,
+        robotVisible: robotVisible,
+        x: x,
+        y: y,
+        yaw: yaw,
+        boxVisible: boxVisible,
+        boxRelX: boxRelX,
+        boxRelY: boxRelY,
+      );
 
   bool get hasPose => x != null && y != null && yaw != null;
   bool get hasBox => boxRelX != null && boxRelY != null;
@@ -227,7 +239,17 @@ class Criterion {
     required this.threshold,
     required this.pass,
     this.value,
-  });
+  }) : notMeasured = false;
+
+  /// Uygulamanın ölçemediği kriter: ne geçti ne kaldı, sonucu etkilemez.
+  const Criterion.notMeasured({
+    required this.id,
+    required this.label,
+    required this.measured,
+    required this.threshold,
+  }) : pass = false,
+       value = null,
+       notMeasured = true;
 
   final String id;
   final String label;
@@ -236,6 +258,10 @@ class Criterion {
   final String measured;
   final String threshold;
   final bool pass;
+  final bool notMeasured;
+
+  /// Sonucu KALDI yapan kriter mi.
+  bool get failed => !pass && !notMeasured;
 
   /// Sayısal ölçüm (varsa).
   final num? value;
@@ -245,11 +271,18 @@ class Criterion {
         'label': label,
         'measured': measured,
         'threshold': threshold,
-        'pass': pass,
+        'pass': notMeasured ? null : pass, // null = ölçülmedi
         'value': value,
       };
 
-  static Criterion fromJson(Map<String, dynamic> j) => Criterion(
+  static Criterion fromJson(Map<String, dynamic> j) => j['pass'] == null
+      ? Criterion.notMeasured(
+          id: j['id'] as String,
+          label: j['label'] as String,
+          measured: j['measured'] as String,
+          threshold: j['threshold'] as String,
+        )
+      : Criterion(
         id: j['id'] as String,
         label: j['label'] as String,
         measured: j['measured'] as String,
@@ -263,9 +296,12 @@ class Criterion {
 class Evaluation {
   const Evaluation({required this.pass, required this.criteria, this.measurements = const {}});
 
-  /// Bütün kriterler sağlandıysa true.
+  /// Ölçülen bütün kriterler sağlandıysa true (bkz. [Criterion.notMeasured]).
   final bool pass;
   final List<Criterion> criteria;
+
+  /// Uygulamanın ölçemediği kriterler (gözle doğrulanmalı).
+  List<Criterion> get notMeasured => [for (final c in criteria) if (c.notMeasured) c];
 
   /// Rapora yazılan ek ölçümler (komut başına tepki süreleri vb.).
   final Map<String, Object?> measurements;

@@ -39,8 +39,9 @@ double calibrateFxPerWidth({
 ///
 /// Marker çerçevesi OpenCV ile aynı: X sağa, Y marker'ın üst kenarına doğru,
 /// Z marker yüzeyinden dışarı (kameraya doğru). Robotta marker üst yüzeye yere
-/// paralel ve üst kenarı robotun **ön** tarafına bakacak şekilde yapıştırılır;
-/// böylece Y = robotun ileri yönü, Z = yukarı olur.
+/// paralel yapıştırılır; Z = yukarı, Y = marker'ın üst kenarının baktığı yöndür. Bu
+/// yön robotun önü ya da (marker ters takılıysa) arkası olabilir; düzeltmeyi
+/// `RobotTracker.markerReversed` yapar.
 class MarkerPose {
   const MarkerPose(this.r, this.t);
 
@@ -97,7 +98,7 @@ class MarkerPose {
 /// Robotun zemin düzlemindeki 2B pozu.
 ///
 /// Eksenler: `x` görüntüde sağa, `y` kameradan uzağa (zemin üzerinde), metre.
-/// `yaw`: robotun ileri yönünün +y'ye göre açısı, + = sola (yukarıdan bakınca
+/// `yaw`: ileri yönün +y'ye göre açısı, + = sola (yukarıdan bakınca
 /// saat yönünün tersi), radyan.
 class GroundPose {
   const GroundPose(this.x, this.y, this.yaw);
@@ -136,7 +137,7 @@ class GroundPlane {
   }
 
   /// Marker köşelerinden zemin pozu: konum = köşelerin ortalaması,
-  /// ileri yön = alt kenar ortasından üst kenar ortasına.
+  /// ileri yön = alt kenar ortasından üst kenar ortasına (marker'ın kendi yönü).
   GroundPose? poseOf(DetectedMarker m, CameraIntrinsics k) {
     final p = <Pt>[];
     for (final c in m.corners) {
@@ -158,118 +159,187 @@ class GroundPlane {
   }
 }
 
-/// Zemin düzlemini son karelerden kestirir.
+/// Zemin düzlemini karelerden kestirir.
 ///
 /// Tek karede küçük (1 cm) marker'ın eğimi ±30°'den fazla saçılabilir (küçük düzlemsel
 /// hedefin bilinen belirsizliği). Kamera sabit ve zemin düz olduğundan düzlem
-/// sabittir; bu yüzden son karelerin hepsi birlikte kullanılır: doğru düzlemde,
-/// köşe ışınları düzleme indirildiğinde her karede kenarı [markerSize] olan bir
-/// kare çıkmalıdır. Düzlem (normalin 2 açısı + uzaklık) bu kısıtla Gauss–Newton
-/// en küçük kareler yöntemiyle çözülür; başlangıç değeri kare pozlarının ortalamasıdır.
+/// sabittir; bu yüzden bütün kareler birlikte kullanılır: doğru düzlemde, köşe
+/// ışınları düzleme indirildiğinde her karede kenarı [markerSize] olan bir kare
+/// çıkmalıdır. Düzlem (normalin 2 açısı + uzaklık) bu kısıtla, sönümlü
+/// Gauss–Newton ile çözülür.
 ///
-/// TODO: Şarj istasyonu marker'ı (ID 2) sabit çapa olarak eklenince düzlem
-/// oradan da beslenecek (z ekseni / ölçek hatası için).
+/// Kalibrasyonsuz çalışma: mesafe ölçeği marker'ın bilinen boyundan gelir;
+/// odak uzaklığındaki hata robotun yol boyunca büyüyüp küçülen görüntüsüyle
+/// büyük ölçüde telafi edilir. [heightM] (kameranın düzleme uzaklığı) yalnız
+/// gevşek bir ön bilgidir.
+///
+/// Test sırasında ([accumulate]) görüntünün her bölgesinden kareler saklanır:
+/// robotun gidip geldiği yolun tamamı düzlemi bağlar. Durağan marker'ın eğim
+/// belirsizliği (aynalı çözüm) robot hareket edince böyle çözülür.
 class PlaneEstimator {
-  PlaneEstimator({this.window = 90, this.minSamples = 8, this.markerSize = VisionConfig.markerSizeM, this.refitEvery = 5});
+  PlaneEstimator({
+    this.window = 90,
+    this.minSamples = 8,
+    this.markerSize = VisionConfig.markerSizeM,
+    this.heightM = VisionConfig.defaultCameraHeightM,
+    this.refitEvery = 5,
+  });
 
   final int window;
   final int minSamples;
-  final double markerSize;
   final int refitEvery;
+  double markerSize;
+  double heightM;
 
-  final _poses = ListQueue<MarkerPose>();
-  final _rays = ListQueue<List<double>>(); // kare başına 8 sayı: 4 köşenin normalize ışını
+  /// Kenar uzunluğunun göreli ölçüm hatası ve yükseklik ön bilgisinin gevşekliği.
+  static const _sideSigma = 0.03;
+  static const _heightSigma = 0.20;
+
+  /// [accumulate] açıkken görüntü bölgesi (normalize ışın adımı) başına saklanan kare.
+  static const _cellStep = 0.07;
+  static const _perCell = 12;
+
+  final _recent = ListQueue<_PlaneSample>();
+  final _cells = <(int, int), ListQueue<_PlaneSample>>{};
+  bool _accumulate = false;
   GroundPlane? _plane;
   int _sinceFit = 0;
 
+  /// Düzlem her yeniden kestirildiğinde artar (eski pozlar yeniden hesaplanmalı).
+  int version = 0;
+
+  /// true yapılınca eski kareler atılır ve bundan sonrakilerin hepsi temsil edilir.
+  bool get accumulate => _accumulate;
+  set accumulate(bool v) {
+    if (v) clear();
+    _accumulate = v;
+    _cells.clear();
+  }
+
   void clear() {
-    _poses.clear();
-    _rays.clear();
+    _recent.clear();
+    _cells.clear();
     _plane = null;
     _sinceFit = 0;
   }
 
-  int get sampleCount => _poses.length;
+  int get sampleCount => _recent.length;
 
   GroundPlane? get plane => _plane;
 
   void add(MarkerPose pose, DetectedMarker m, CameraIntrinsics k) {
-    _poses.add(pose);
-    _rays.add([for (final c in m.corners) ...[(c.x - k.cx) / k.fx, (c.y - k.cy) / k.fx]]);
-    while (_poses.length > window) {
-      _poses.removeFirst();
-      _rays.removeFirst();
+    final s = _PlaneSample(pose, [
+      for (final c in m.corners) ...[(c.x - k.cx) / k.fx, (c.y - k.cy) / k.fx],
+    ]);
+    _recent.add(s);
+    if (_recent.length > window) _recent.removeFirst();
+    if (_accumulate) {
+      final (x, y) = s.center;
+      final cell = _cells[((x / _cellStep).floor(), (y / _cellStep).floor())] ??= ListQueue();
+      cell.add(s);
+      if (cell.length > _perCell) cell.removeFirst();
     }
-    if (_poses.length < minSamples) return;
+    if (_recent.length < minSamples) return;
     if (_plane != null && ++_sinceFit < refitEvery) return;
-    _sinceFit = 0;
-    _plane = _fit(_plane ?? _initial());
+    refit();
   }
 
-  GroundPlane _initial() {
+  /// Düzlemi eldeki bütün karelerle yeniden çözer.
+  void refit() {
+    if (_recent.length < minSamples) return;
+    _sinceFit = 0;
+    final samples = _accumulate ? [for (final c in _cells.values) ...c] : _recent.toList();
+    final current = _plane;
+    var best = _solve(current ?? _initial(samples), samples);
+    // Aynalı çözüm: küçük marker'da bakış ışınına göre ters eğik düzlem de aynı
+    // kısalmayı verir. Belirgin daha iyi oturuyorsa ona geçilir.
+    final mirrored = _solve(_mirror(best.$1, samples), samples);
+    if (mirrored.$2 < best.$2 * 0.97) best = mirrored;
+    _plane = best.$1;
+    version++;
+  }
+
+  GroundPlane _initial(List<_PlaneSample> samples) {
     var nx = 0.0, ny = 0.0, nz = 0.0;
-    for (final q in _poses) {
-      final n = q.normal;
+    for (final q in samples) {
+      final n = q.pose.normal;
       nx += n[0];
       ny += n[1];
       nz += n[2];
     }
     final n = _unit([nx, ny, nz]);
-    final offsets = [for (final q in _poses) n[0] * q.t[0] + n[1] * q.t[1] + n[2] * q.t[2]];
-    return GroundPlane(n, median(offsets));
+    return GroundPlane(n, median([
+      for (final q in samples) n[0] * q.pose.t[0] + n[1] * q.pose.t[1] + n[2] * q.pose.t[2],
+    ]));
   }
 
-  /// Kalan vektörü: her kare için 4 kenar − S ve 2 köşegen − S√2.
-  List<double> _residuals(List<double> n, double d) {
+  static GroundPlane _mirror(GroundPlane p, List<_PlaneSample> samples) {
+    final v = _unit([
+      median(samples.map((s) => s.center.$1)),
+      median(samples.map((s) => s.center.$2)),
+      1,
+    ]);
+    final dot = p.n[0] * v[0] + p.n[1] * v[1] + p.n[2] * v[2];
+    return GroundPlane([for (var i = 0; i < 3; i++) 2 * dot * v[i] - p.n[i]], p.d);
+  }
+
+  /// Kalan vektörü: her kare için 4 kenar ve 2 köşegenin göreli hatası + yükseklik ön bilgisi.
+  List<double> _residuals(List<double> n, double d, List<_PlaneSample> samples) {
     final out = <double>[];
-    final diag = markerSize * math.sqrt2;
     final p = List<double>.filled(12, 0);
-    for (final r in _rays) {
+    double err(int i, int j, double expected) {
+      final dx = p[3 * i] - p[3 * j], dy = p[3 * i + 1] - p[3 * j + 1], dz = p[3 * i + 2] - p[3 * j + 2];
+      final r = (math.sqrt(dx * dx + dy * dy + dz * dz) / expected - 1) / _sideSigma;
+      // Büyük hatalı (yanlış köşeli) kareler sonucu sürüklemesin (Huber benzeri).
+      return r.abs() <= 3 ? r : r.sign * math.sqrt(3 * (2 * r.abs() - 3));
+    }
+
+    final diag = markerSize * math.sqrt2;
+    for (final s in samples) {
       for (var i = 0; i < 4; i++) {
-        final rx = r[2 * i], ry = r[2 * i + 1];
+        final rx = s.rays[2 * i], ry = s.rays[2 * i + 1];
         final l = d / (n[0] * rx + n[1] * ry + n[2]);
         p[3 * i] = l * rx;
         p[3 * i + 1] = l * ry;
         p[3 * i + 2] = l;
       }
-      double dist(int i, int j) {
-        final dx = p[3 * i] - p[3 * j], dy = p[3 * i + 1] - p[3 * j + 1], dz = p[3 * i + 2] - p[3 * j + 2];
-        return math.sqrt(dx * dx + dy * dy + dz * dz);
-      }
-
       out
-        ..add(dist(0, 1) - markerSize)
-        ..add(dist(1, 2) - markerSize)
-        ..add(dist(2, 3) - markerSize)
-        ..add(dist(3, 0) - markerSize)
-        ..add(dist(0, 2) - diag)
-        ..add(dist(1, 3) - diag);
+        ..add(err(0, 1, markerSize))
+        ..add(err(1, 2, markerSize))
+        ..add(err(2, 3, markerSize))
+        ..add(err(3, 0, markerSize))
+        ..add(err(0, 2, diag))
+        ..add(err(1, 3, diag));
     }
+    out.add(math.log(math.max(d.abs(), 1e-6) / heightM) / _heightSigma);
     return out;
   }
 
-  GroundPlane _fit(GroundPlane start) {
+  static double _cost(List<double> r) => r.fold(0.0, (a, v) => a + v * v);
+
+  (GroundPlane, double) _solve(GroundPlane start, List<_PlaneSample> samples) {
     var n = start.n;
     var d = start.d;
-    for (var iter = 0; iter < 6; iter++) {
+    var r0 = _residuals(n, d, samples);
+    var cost = _cost(r0);
+    var damping = 1e-3;
+    for (var iter = 0; iter < 12; iter++) {
       // n'ye dik iki birim vektör (u, v) üzerinden küçük açılarla parametrele.
       final u = _unit(n[0].abs() < 0.9 ? _cross(n, [1, 0, 0]) : _cross(n, [0, 1, 0]));
       final v = _cross(n, u);
-      List<double> nAt(double a, double b) => _unit([n[0] + a * u[0] + b * v[0], n[1] + a * u[1] + b * v[1], n[2] + a * u[2] + b * v[2]]);
+      List<double> nAt(double a, double b) =>
+          _unit([for (var i = 0; i < 3; i++) n[i] + a * u[i] + b * v[i]]);
 
-      final r0 = _residuals(n, d);
-      const h = 1e-5;
+      const h = 1e-5; // uzaklık adımı göreli: d · (1 + h)
       final cols = [
-        _residuals(nAt(h, 0), d),
-        _residuals(nAt(0, h), d),
-        _residuals(n, d + h * d.abs()),
+        _residuals(nAt(h, 0), d, samples),
+        _residuals(nAt(0, h), d, samples),
+        _residuals(n, d * (1 + h), samples),
       ];
-      final hd = h * d.abs();
-      final steps = [h, h, hd];
-      // Normal denklemler JᵀJ δ = −Jᵀr (küçük sönümle).
+      // Normal denklemler (JᵀJ + λ·diag) δ = −Jᵀr.
       final jtj = List.generate(3, (_) => List<double>.filled(4, 0));
       for (var i = 0; i < r0.length; i++) {
-        final j = [for (var c = 0; c < 3; c++) (cols[c][i] - r0[i]) / steps[c]];
+        final j = [for (var c = 0; c < 3; c++) (cols[c][i] - r0[i]) / h];
         for (var a = 0; a < 3; a++) {
           for (var b = 0; b < 3; b++) {
             jtj[a][b] += j[a] * j[b];
@@ -278,18 +348,43 @@ class PlaneEstimator {
         }
       }
       for (var a = 0; a < 3; a++) {
-        jtj[a][a] *= 1.0001;
+        jtj[a][a] = jtj[a][a] * (1 + damping) + 1e-9;
       }
       final delta = solveLinear(jtj);
       if (delta == null) break;
       // Aşırı adımı sınırla (başlangıç kötü olabilir).
-      final da = delta[0].clamp(-0.3, 0.3), db = delta[1].clamp(-0.3, 0.3);
-      n = nAt(da, db);
-      d = d + delta[2].clamp(-0.5 * d.abs(), 0.5 * d.abs());
-      if (da.abs() < 1e-6 && db.abs() < 1e-6 && delta[2].abs() < 1e-6) break;
+      final da = delta[0].clamp(-0.3, 0.3), db = delta[1].clamp(-0.3, 0.3), dd = delta[2].clamp(-0.5, 0.5);
+      final n2 = nAt(da, db);
+      final d2 = d * (1 + dd);
+      final r2 = _residuals(n2, d2, samples);
+      final c2 = _cost(r2);
+      if (c2.isFinite && c2 <= cost) {
+        final done = cost - c2 < 1e-6 * cost;
+        n = n2;
+        d = d2;
+        r0 = r2;
+        cost = c2;
+        damping *= 0.3;
+        if (done) break;
+      } else {
+        damping *= 10;
+        if (damping > 1e6) break;
+      }
     }
-    return GroundPlane(n, d);
+    return (GroundPlane(n, d), cost);
   }
+}
+
+class _PlaneSample {
+  _PlaneSample(this.pose, this.rays);
+
+  final MarkerPose pose;
+
+  /// 4 köşenin normalize ışını: x0, y0, …, x3, y3.
+  final List<double> rays;
+
+  (double, double) get center =>
+      ((rays[0] + rays[2] + rays[4] + rays[6]) / 4, (rays[1] + rays[3] + rays[5] + rays[7]) / 4);
 }
 
 List<double> _cross(List<double> a, List<double> b) => [

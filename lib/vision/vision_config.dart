@@ -2,26 +2,30 @@
 ///
 /// Eşikler deneme sırasında buradan ayarlanır; başka yerde sabit tutulmaz.
 abstract final class VisionConfig {
-  /// Kullanılan marker'ların gerçek kenar boyu (siyah çerçeve dahil), metre.
+  /// Marker'ın varsayılan gerçek kenar boyu (siyah çerçeve dahil), metre.
+  /// Uygulamadan değiştirilebilir (bkz. `VisionSettings`).
   static const markerSizeM = 0.01;
 
-  /// Marker ID'leri.
-  static const robotId = 0;
-  static const boxId = 1;
-  static const chargerId = 2;
+  /// İzlenen robot marker'ının varsayılan ID'si; uygulamadan elle girilir.
+  static const defaultRobotId = 0;
 
-  static String markerName(int id) => switch (id) {
-        robotId => 'Robot',
-        boxId => 'İlaç kutusu',
-        chargerId => 'Şarj istasyonu',
-        _ => 'ID $id',
-      };
+  /// İlaç kutusu marker'ı: yalnız kullanıcı isterse izlenir.
+  static const boxId = 1;
+
+  /// Kameranın marker düzleminden varsayılan yüksekliği (m). Kesin olması gerekmez.
+  static const defaultCameraHeightM = 0.80;
+
+  /// Marker'ın güvenilir okunduğu en küçük görüntü kenarı (px): ~1 px bulanıklıkta
+  /// sentetik görüntülerde %100 tespit sınırı (test/vision/uncalibrated_test.dart).
+  static const minReadableSidePx = 15.0;
 
   /// Kare işleme hızı üst sınırı (Hz). Meşgulken gelen kareler düşürülür.
   static const maxProcessHz = 15.0;
 
-  /// Kalibrasyon yokken kullanılan kaba odak uzaklığı tahmini (fx / uzun kenar).
-  static const defaultFxPerWidth = 0.80;
+  /// Kalibrasyon yokken kullanılan odak uzaklığı (fx / uzun kenar). iPhone ana
+  /// kameraları 24–28 mm eşdeğerdir, 16:9 videoda ≈ 0,69–0,81 eder; ortası alındı.
+  /// Mesafe ölçeği marker boyundan geldiği için bu aralıktaki hata sonucu ~%1 oynatır.
+  static const defaultFxPerWidth = 0.76;
 
   // ---------------------------------------------------------------- Hareket kararı
 

@@ -6,17 +6,23 @@ import 'geometry.dart';
 import 'marker_pose.dart';
 import 'motion_analyzer.dart';
 import 'vision_config.dart';
+import 'vision_settings.dart';
 
-/// Tespit sonuçlarından robotun (ID 0) zemin pozunu çıkarır ve 1 Hz karar verir.
+/// Tespit sonuçlarından robotun zemin pozunu çıkarır ve 1 Hz karar verir.
 ///
-/// Akış: köşeler → kare başına 3B poz → [PlaneEstimator] (zemin düzlemi,
-/// ortalama) → köşe ışınları düzlemle kesiştirilir → [GroundPose] →
-/// [MotionAnalyzer].
+/// Yalnız [VisionSettings.robotId] marker'ı izlenir (kutu marker'ı isteğe bağlı).
+/// Akış: köşeler → kare başına 3B poz → [PlaneEstimator] (zemin düzlemi) →
+/// köşe ışınları düzlemle kesiştirilir → [GroundPose] (gerekirse 180° düzeltmeli)
+/// → [MotionAnalyzer].
 class RobotTracker {
-  RobotTracker({double? fxPerWidth}) : _fxPerWidth = fxPerWidth; // ignore: prefer_initializing_formals
+  RobotTracker({double? fxPerWidth, VisionSettings settings = const VisionSettings()})
+    : _fxPerWidth = fxPerWidth, // ignore: prefer_initializing_formals
+      _settings = settings, // ignore: prefer_initializing_formals
+      plane = PlaneEstimator(markerSize: settings.markerSizeM, heightM: settings.cameraHeightM);
 
   double? _fxPerWidth;
-  final plane = PlaneEstimator(markerSize: VisionConfig.markerSizeM);
+  VisionSettings _settings;
+  final PlaneEstimator plane;
   final analyzer = MotionAnalyzer();
 
   /// Son karedeki robot marker'ı (görünmüyorsa null).
@@ -24,17 +30,21 @@ class RobotTracker {
   MarkerPose? robotPose;
   GroundPose? robotGround;
 
-  /// Son karedeki kutu marker'ı (ID 1) ve robota göre konumu: robotun kendi
-  /// çerçevesinde x = sağ, y = ileri (m). Robot ya da kutu görünmüyorsa null.
+  /// Son karedeki kutu marker'ı (izleniyorsa) ve robota göre konumu: robotun
+  /// kendi çerçevesinde x = sağ, y = ileri (m). Robot ya da kutu yoksa null.
   DetectedMarker? boxMarker;
   ({double x, double y})? boxRel;
 
   /// Kutu marker'ının düzlemi robotunkine paraleldir ama daha yüksektedir.
-  /// Köşeler zemin düzlemine indirilince marker boyundan (1 cm) büyük kare çıkar; bu
+  /// Köşeler zemin düzlemine indirilince marker boyundan büyük kare çıkar; bu
   /// oran kutu düzleminin uzaklık oranıdır. Son karelerin medyanı kullanılır.
   final _boxScale = ListQueue<double>();
 
-  /// Kalibre edilmiş fx oranı; null ise kaba varsayılan kullanılır.
+  /// Son kareler: düzlem yenilenince hareket geçmişi yeni düzlemde yeniden hesaplanır.
+  final _recent = ListQueue<(Duration, DetectedMarker, CameraIntrinsics)>();
+  int _planeVersion = 0;
+
+  /// Kalibre edilmiş fx oranı; null ise iPhone varsayılanı kullanılır.
   double? get fxPerWidth => _fxPerWidth;
   bool get calibrated => _fxPerWidth != null;
 
@@ -43,9 +53,19 @@ class RobotTracker {
     reset(); // ölçek değişti, eski düzlem ve geçmiş geçersiz
   }
 
+  VisionSettings get settings => _settings;
+  set settings(VisionSettings s) {
+    _settings = s;
+    plane
+      ..markerSize = s.markerSizeM
+      ..heightM = s.cameraHeightM;
+    reset();
+  }
+
   void reset() {
     plane.clear();
     analyzer.clear();
+    _recent.clear();
     robotMarker = null;
     robotPose = null;
     robotGround = null;
@@ -57,29 +77,55 @@ class RobotTracker {
   CameraIntrinsics intrinsics(int width, int height) =>
       CameraIntrinsics.fromRatio(_fxPerWidth ?? VisionConfig.defaultFxPerWidth, width, height);
 
+  /// Marker'ın güncel düzlemdeki pozu. Marker robota ters takılıysa yöne 180°
+  /// eklenir: ileri/geri yer değiştirir, dönüşün işareti (sol/sağ) değişmez.
+  GroundPose? groundOf(DetectedMarker m, CameraIntrinsics k) {
+    final g = plane.plane?.poseOf(m, k);
+    if (g == null || !_settings.markerReversed) return g;
+    return GroundPose(g.x, g.y, wrapAngle(g.yaw + math.pi));
+  }
+
   void onFrame(Duration t, List<DetectedMarker> markers, int width, int height) {
-    robotMarker = null;
+    robotMarker = _largest(markers, _settings.robotId);
+    boxMarker = _largest(markers, _settings.boxId);
     robotPose = null;
     robotGround = null;
-    boxMarker = null;
     boxRel = null;
-    for (final m in markers) {
-      if (m.id == VisionConfig.robotId) robotMarker = m;
-      if (m.id == VisionConfig.boxId) boxMarker = m;
-    }
     final m = robotMarker;
     if (m == null) return;
 
     final k = intrinsics(width, height);
-    robotPose = MarkerPose.estimate(m, k, VisionConfig.markerSizeM);
+    robotPose = MarkerPose.estimate(m, k, _settings.markerSizeM);
     if (robotPose != null) plane.add(robotPose!, m, k);
 
-    final g = plane.plane?.poseOf(m, k);
-    if (g != null) {
-      robotGround = g;
-      analyzer.add(t, g);
-      _updateBox(g, k);
+    _recent.add((t, m, k));
+    while (t - _recent.first.$1 > MotionAnalyzer.keep) {
+      _recent.removeFirst();
     }
+
+    final g = groundOf(m, k);
+    if (g == null) return;
+    robotGround = g;
+    if (plane.version != _planeVersion) {
+      _planeVersion = plane.version;
+      analyzer.clear();
+      for (final (rt, rm, rk) in _recent) {
+        final rg = groundOf(rm, rk);
+        if (rg != null) analyzer.add(rt, rg);
+      }
+    } else {
+      analyzer.add(t, g);
+    }
+    _updateBox(g, k);
+  }
+
+  /// Aynı ID birden çok yerde okunduysa en büyüğü (yanlış okumalar küçük olur).
+  static DetectedMarker? _largest(List<DetectedMarker> markers, int? id) {
+    DetectedMarker? best;
+    for (final m in markers) {
+      if (m.id == id && (best == null || m.meanSidePx > best.meanSidePx)) best = m;
+    }
+    return best;
   }
 
   void _updateBox(GroundPose g, CameraIntrinsics k) {
@@ -96,7 +142,7 @@ class RobotTracker {
       side += p[i].distanceTo(p[(i + 1) % 4]) / 4;
     }
     if (side < 1e-6) return;
-    _boxScale.add(VisionConfig.markerSizeM / side);
+    _boxScale.add(_settings.markerSizeM / side);
     while (_boxScale.length > 45) {
       _boxScale.removeFirst();
     }

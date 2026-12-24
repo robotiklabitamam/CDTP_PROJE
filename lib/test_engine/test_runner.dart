@@ -11,13 +11,17 @@ import 'package:wakelock_plus/wakelock_plus.dart';
 import '../ble/robot_link.dart';
 import '../protocol/robot_protocol.dart';
 import '../records/record_store.dart';
+import '../vision/aruco_detector.dart';
 import '../vision/camera_session.dart';
+import '../vision/marker_pose.dart';
 import '../vision/motion_analyzer.dart';
+import '../vision/robot_tracker.dart';
+import '../vision/vision_config.dart';
 import 'evaluators.dart';
 import 'test_trace.dart';
 import 'thresholds.dart';
 
-const appVersion = '1.1.0+2';
+const appVersion = '1.2.0+3';
 
 enum _Drive { off, waiting, sending, driving, stopped }
 
@@ -179,11 +183,18 @@ class TestRunner extends ChangeNotifier {
   final List<Map<String, Object?>> _decisions = [];
   Duration? _lastDecisionAt;
   VoidCallback? _visionListener;
+
+  /// Pozların ham köşeleri (trace.poses ile aynı sırada). Zemin düzlemi robot
+  /// yol aldıkça iyileşir; her yenilenmede bütün pozlar aynı düzlemde yeniden
+  /// hesaplanır, böylece başlangıç ve bitiş aynı ölçekle karşılaştırılır.
+  final List<(DetectedMarker, CameraIntrinsics)?> _raw = [];
+  int _planeVersion = 0;
   Timer? _ticker;
 
   // ------------------------------------------------ Otomatik sürüş (Ö1.2/1.3)
 
   _Drive _drive = _Drive.off;
+  Duration _driveStopAt = Duration.zero;
   Duration? _driveCmdAt;
   final List<Map<String, Object?>> _driveLog = [];
 
@@ -195,8 +206,8 @@ class TestRunner extends ChangeNotifier {
         _Drive.off => null,
         _Drive.waiting => 'Başlangıç konumu ölçülüyor…',
         _Drive.sending => 'Komut gönderiliyor…',
-        _Drive.driving => 'Robot sürülüyor · hedef ${Thresholds.autoDriveTargetM.toStringAsFixed(2)} m',
-        _Drive.stopped => 'DUR gönderildi · 3 s durma bekleniyor',
+        _Drive.driving => 'Tek komut gönderildi · robot ~1 m gidip kendisi duracak, sonra 3 s beklenir',
+        _Drive.stopped => 'Güvenlik için DUR gönderildi',
       };
 
   String? _sessionId;
@@ -243,6 +254,9 @@ class TestRunner extends ChangeNotifier {
 
     final trace = _trace!;
     final vision = camera.vision;
+    _raw.clear();
+    vision.tracker.plane.accumulate = true;
+    _planeVersion = vision.tracker.plane.version;
     _subs.add(vision.frames.listen((o) {
       final t = o.t - _visionT0;
       if (t < Duration.zero) return; // t0'dan önce yakalanmış kare
@@ -257,6 +271,9 @@ class TestRunner extends ChangeNotifier {
         boxRelX: o.boxRel?.x,
         boxRelY: o.boxRel?.y,
       ));
+      final m = o.marker, k = o.intrinsics;
+      _raw.add(m == null || k == null ? null : (m, k));
+      if (vision.tracker.plane.version != _planeVersion) _reproject(trace, vision.tracker);
     }));
     _subs.add(link.telemetryEvents.listen((e) {
       trace.telemetry.add(TelemetrySample(
@@ -297,6 +314,17 @@ class TestRunner extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Bütün pozları güncel zemin düzleminde yeniden hesaplar.
+  void _reproject(TestTrace trace, RobotTracker tracker) {
+    _planeVersion = tracker.plane.version;
+    for (var i = 0; i < trace.poses.length; i++) {
+      final raw = _raw[i];
+      if (raw == null) continue;
+      final g = tracker.groundOf(raw.$1, raw.$2);
+      if (g != null) trace.poses[i] = trace.poses[i].withPose(g.x, g.y, g.yaw);
+    }
+  }
+
   void _tick() {
     if (_phase != RunPhase.running) return;
     if (_drive != _Drive.off) _driveStep(_sw.elapsed);
@@ -309,9 +337,11 @@ class TestRunner extends ChangeNotifier {
     }
   }
 
-  /// Ö1.2/Ö1.3: başlangıç konumu ölçülünce İLERİ/GERİ gönderir, kameradan
-  /// hedef mesafeye varılınca DUR gönderir. Bitişi değerlendirici belirler
-  /// (robot 3 s durunca).
+  /// Ö1.2/Ö1.3: başlangıç konumu ölçülünce **bir kez** İLERİ/GERİ gönderir.
+  /// Robot 1 m'yi kendisi ölçüp durur; bitişi değerlendirici belirler (robot
+  /// 3 s durunca). DUR yalnız güvenlik için gider: robot hiç hareket etmezse,
+  /// durmayıp uzaklaşırsa ya da süre aşılırsa. Marker'ın yolda kısa süre
+  /// okunamaması (hareket bulanıklığı) hareketi kesmez.
   void _driveStep(Duration now) {
     final trace = _trace!;
     final link = _link!;
@@ -336,37 +366,44 @@ class TestRunner extends ChangeNotifier {
         final along = travelledAlongStart(trace, now);
         final travelled = along == null ? null : (forward ? along : -along);
         final since = now - _driveCmdAt!;
+        if (_driveRejected(trace, forward ? RobotCommand.forward : RobotCommand.backward)) {
+          _logDrive('rejected', 'robot_rejected');
+          _drive = _Drive.stopped;
+          _error = 'Robot komutu reddetti: robot kapalı, eldiven bağlı ya da önceki hareket sürüyor olabilir.';
+          finish(EndReason.autoDriveFailed);
+          return;
+        }
         String? why;
         var failed = false;
-        if (travelled != null && travelled >= Thresholds.autoDriveTargetM) {
-          why = 'target';
+        if (travelled != null && travelled.abs() >= Thresholds.autoDriveRunawayM) {
+          why = 'runaway';
         } else if (since >= Thresholds.autoDriveNoMotion &&
-            (travelled == null || travelled < Thresholds.motionStartDistanceM)) {
+            travelled != null &&
+            travelled.abs() < Thresholds.motionStartDistanceM) {
           why = 'no_motion';
           failed = true;
         } else if (since >= Thresholds.autoDriveMaxTime) {
+          // Robot bu arada kendisi durduysa test bitmiş olurdu.
           why = 'max_time';
-        } else if (_robotLostFor(trace, now) > Thresholds.maxMarkerLoss) {
-          why = 'marker_lost';
         }
         if (why != null) {
           _stopDrive(why, travelled);
           if (failed) finish(EndReason.autoDriveFailed);
         }
-      case _Drive.off || _Drive.sending || _Drive.stopped:
+      case _Drive.stopped:
+        if (now - _driveStopAt >= Thresholds.autoDriveGiveUp) finish(EndReason.timeout);
+      case _Drive.off || _Drive.sending:
         break;
     }
   }
 
-  Duration _robotLostFor(TestTrace trace, Duration now) {
-    for (final s in trace.poses.reversed) {
-      if (s.robotVisible) return now - s.t;
-    }
-    return now;
-  }
+  /// Robot, telefondan gelen sürüş komutunu uygulamadığını bildirdi mi.
+  static bool _driveRejected(TestTrace trace, RobotCommand cmd) =>
+      trace.commands.any((c) => c.source == 'phone' && c.code == cmd.code && !c.applied);
 
   Future<void> _stopDrive(String why, [double? travelled]) async {
     _drive = _Drive.stopped;
+    _driveStopAt = _sw.elapsed;
     final e = await _link!.sendAuto(RobotCommand.stop);
     _logDrive('stop', why, travelled: travelled, error: e.error);
   }
@@ -386,8 +423,9 @@ class TestRunner extends ChangeNotifier {
     if (_phase != RunPhase.running) return;
     _phase = RunPhase.saving;
     _sw.stop();
-    // Otomatik sürüş sürüyorsa önce robotu durdur.
-    if (_drive == _Drive.sending || _drive == _Drive.driving) {
+    // Otomatik sürüş yarıda kesiliyorsa önce robotu durdur. Robot hareketini
+    // bitirip kendisi durduysa ikinci bir komut gönderilmez.
+    if (reason != EndReason.robotStopped && (_drive == _Drive.sending || _drive == _Drive.driving)) {
       await _stopDrive('test_end');
     }
     final duration = _sw.elapsed;
@@ -410,6 +448,14 @@ class TestRunner extends ChangeNotifier {
     _wakelock(false);
 
     final trace = _trace!;
+    // Son ölçüm: düzlem testin bütün kareleriyle çözülür, pozlar ona göre hesaplanır.
+    final tracker = camera.vision.tracker;
+    if (_raw.any((r) => r != null)) {
+      tracker.plane.refit();
+      _reproject(trace, tracker);
+    }
+    final plane = tracker.plane.plane;
+    tracker.plane.accumulate = false;
     var eval = evaluate(trace, duration);
     if (reason == EndReason.aborted) {
       eval = Evaluation(
@@ -439,7 +485,7 @@ class TestRunner extends ChangeNotifier {
     ];
     final cal = camera.vision.calibration;
     final report = <String, Object?>{
-      'format': 'cdtp-test-report/2',
+      'format': 'cdtp-test-report/3',
       'app_version': appVersion,
       'group': trace.task.group.id,
       'group_code': trace.task.group.code,
@@ -467,6 +513,14 @@ class TestRunner extends ChangeNotifier {
               'image_height': cal.imageHeight,
               'at': cal.at.toUtc().toIso8601String(),
             },
+      'vision': {
+        ...camera.vision.settings.toJson(),
+        // Kalibrasyon yoksa iPhone için varsayılan odak uzaklığı kullanılır.
+        'fx_source': cal == null ? 'default' : 'calibration',
+        'fx_per_width': cal?.fxPerWidth ?? VisionConfig.defaultFxPerWidth,
+        'estimated_height_cm': plane == null ? null : double.parse((plane.d.abs() * 100).toStringAsFixed(1)),
+      },
+      'not_measured': [for (final c in eval.notMeasured) c.id],
       'thresholds': Thresholds.toJson(),
       'link': {
         'simulated': link.simulated,

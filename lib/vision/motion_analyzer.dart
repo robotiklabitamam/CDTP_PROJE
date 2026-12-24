@@ -61,7 +61,7 @@ class MotionDecision {
   final int samplesNow;
 }
 
-/// Robot marker'ının (ID 0) poz geçmişini tutar ve 1 Hz'de hareket kararı verir.
+/// Robot marker'ının poz geçmişini tutar ve 1 Hz'de hareket kararı verir.
 ///
 /// Denge robotu yerinde dururken de birkaç mm–cm salınır. Bu yüzden kare kare
 /// hız hesaplanmaz: karar anından ~1 s önceki kısa pencerenin ve son kısa
@@ -69,9 +69,11 @@ class MotionDecision {
 class MotionAnalyzer {
   final _samples = ListQueue<(Duration, GroundPose)>();
 
+  /// Karar için saklanan geçmiş.
+  static final keep = VisionConfig.pastWindowCenter + VisionConfig.pastWindowHalf + const Duration(milliseconds: 500);
+
   void add(Duration t, GroundPose pose) {
     _samples.add((t, pose));
-    final keep = VisionConfig.pastWindowCenter + VisionConfig.pastWindowHalf + const Duration(milliseconds: 500);
     while (_samples.isNotEmpty && t - _samples.first.$1 > keep) {
       _samples.removeFirst();
     }

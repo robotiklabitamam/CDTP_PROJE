@@ -1,9 +1,10 @@
 import 'package:camera/camera.dart';
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
+import 'package:flutter/services.dart' show DeviceOrientation;
 import 'package:material_ui/material_ui.dart';
 
 import '../../vision/aruco_detector.dart';
 import '../../vision/camera_session.dart';
-import '../../vision/vision_config.dart';
 import '../../vision/vision_pipeline.dart';
 import '../theme.dart';
 
@@ -60,7 +61,9 @@ class CameraPreviewBox extends StatelessWidget {
                             markers: vision.markers,
                             imageWidth: vision.imageWidth,
                             imageHeight: vision.imageHeight,
-                            quarterTurns: CameraSession.quarterTurns(c),
+                            boxId: vision.settings.boxId,
+                            markerReversed: vision.settings.markerReversed,
+                            quarterTurns: _overlayTurns(c, vision.imageWidth, vision.imageHeight),
                             mirror: c.description.lensDirection == CameraLensDirection.front,
                           ),
                         ),
@@ -111,6 +114,17 @@ class CameraPreviewBox extends StatelessWidget {
         );
       },
     );
+  }
+
+  /// iOS kareleri ekran yönünde (dik) verir, Android sensör yönünde. Dik gelen
+  /// kareye ayrıca dönüş uygulanmaz.
+  static int _overlayTurns(CameraController c, int width, int height) {
+    final portrait = switch (c.value.deviceOrientation) {
+      DeviceOrientation.portraitUp || DeviceOrientation.portraitDown => true,
+      _ => false,
+    };
+    final upright = portrait ? height > width : defaultTargetPlatform == TargetPlatform.iOS;
+    return upright ? 0 : CameraSession.quarterTurns(c);
   }
 
   static String _lensName(CameraLensDirection d) => switch (d) {
@@ -225,6 +239,8 @@ class MarkerOverlayPainter extends CustomPainter {
     required this.imageHeight,
     required this.quarterTurns,
     required this.mirror,
+    this.boxId,
+    this.markerReversed = false,
   });
 
   final List<DetectedMarker> markers;
@@ -233,12 +249,11 @@ class MarkerOverlayPainter extends CustomPainter {
   final int quarterTurns;
   final bool mirror;
 
-  static Color colorFor(int id) => switch (id) {
-        VisionConfig.robotId => YtuColors.gold,
-        VisionConfig.boxId => const Color(0xFF4CAF50),
-        VisionConfig.chargerId => const Color(0xFF42A5F5),
-        _ => Colors.white70,
-      };
+  /// Kutu marker'ı izleniyorsa ID'si; diğer marker robottur.
+  final int? boxId;
+
+  /// Robotun önü marker'ın alt kenarına mı bakıyor.
+  final bool markerReversed;
 
   /// Ham kare koordinatını önizleme kutusuna taşır.
   Offset _map(double u, double v, Size size) {
@@ -258,7 +273,8 @@ class MarkerOverlayPainter extends CustomPainter {
     if (imageWidth == 0 || markers.isEmpty) return;
     final stroke = size.shortestSide / 150;
     for (final m in markers) {
-      final color = colorFor(m.id);
+      final isBox = m.id == boxId;
+      final color = isBox ? const Color(0xFF4CAF50) : YtuColors.gold;
       final pts = [for (final c in m.corners) _map(c.x, c.y, size)];
       final path = Path()..addPolygon(pts, true);
       canvas.drawPath(
@@ -268,9 +284,9 @@ class MarkerOverlayPainter extends CustomPainter {
           ..style = PaintingStyle.stroke
           ..strokeWidth = stroke,
       );
-      // Sol üst köşe (marker'ın / robotun ön-sol köşesi) ve ileri yönü.
+      // Kırmızı nokta = marker'ın kendi sol üst köşesi; çizgi = robotun ileri yönü.
       canvas.drawCircle(pts[0], stroke * 1.8, Paint()..color = Colors.redAccent);
-      final front = (pts[0] + pts[1]) / 2;
+      final front = markerReversed && !isBox ? (pts[2] + pts[3]) / 2 : (pts[0] + pts[1]) / 2;
       final center = (pts[0] + pts[1] + pts[2] + pts[3]) / 4;
       canvas.drawLine(
         center,
@@ -292,8 +308,12 @@ class MarkerOverlayPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(MarkerOverlayPainter old) =>
-      old.markers != markers || old.quarterTurns != quarterTurns || old.mirror != mirror;
+      old.markers != markers || old.quarterTurns != quarterTurns || old.mirror != mirror ||
+      old.boxId != boxId ||
+      old.markerReversed != markerReversed;
 }
+
+String _cmText(double v) => v.toStringAsFixed(v == v.roundToDouble() ? 0 : 1).replaceAll('.', ',');
 
 class CalibrationDialog extends StatefulWidget {
   const CalibrationDialog({super.key, required this.vision});
@@ -351,14 +371,15 @@ class _CalibrationDialogState extends State<CalibrationDialog> {
         builder: (context, _) {
           final side = widget.vision.recentRobotSidePx;
           final dist = widget.vision.frontalDistanceM();
+          final id = widget.vision.settings.robotId;
           return Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text(
-                'ID 0 marker\'ını (1 cm) kameraya dik tutup objektiften aşağıdaki '
-                'mesafeye koyun (20–30 cm önerilir), sonra Uygula\'ya basın.',
-                style: TextStyle(fontSize: 13, height: 1.35),
+              Text(
+                'İsteğe bağlıdır; test kalibrasyonsuz da çalışır. ID $id marker\'ını (${_cmText(widget.vision.settings.markerSizeCm)} cm) '
+                'kameraya dik tutup objektiften aşağıdaki mesafeye koyun (20–30 cm önerilir), sonra Uygula\'ya basın.',
+                style: const TextStyle(fontSize: 13, height: 1.35),
               ),
               const SizedBox(height: 12),
               TextField(
@@ -384,8 +405,8 @@ class _CalibrationDialogState extends State<CalibrationDialog> {
                   Expanded(
                     child: Text(
                       side == null
-                          ? 'ID 0 görünmüyor'
-                          : 'ID 0: kenar ${side.toStringAsFixed(1)} px · şu anki tahmin '
+                          ? 'ID $id görünmüyor'
+                          : 'ID $id: kenar ${side.toStringAsFixed(1)} px · şu anki tahmin '
                               '${(dist! * 100).toStringAsFixed(0)} cm',
                       style: const TextStyle(fontSize: 12, fontFeatures: tabularFigures),
                     ),

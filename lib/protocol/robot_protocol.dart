@@ -46,6 +46,22 @@ enum RobotCommand {
   /// Robotu hareket ettiren bir komut mu (İLERİ/GERİ/SOLA/SAĞA).
   bool get isMotion => code >= 0x01 && code <= 0x04;
 
+  /// Telefon komutunda robotun kendi ölçüp yapacağı hareket ("1 m", "90°").
+  /// Bir komut = bir hareket; robot sonunda kendisi dengede durur (3.2).
+  String? get phoneAmount => switch (this) {
+        forward || backward => '1 m',
+        left || right => '90°',
+        _ => null,
+      };
+
+  /// Bu hareketin (rampa ve pay dahil) en geç biteceği süre. Protokolde
+  /// "hareket bitti" olayı olmadığı için yön butonları bu süre kilitlenir.
+  Duration get motionTime => switch (this) {
+        forward || backward => const Duration(seconds: 7),
+        left || right => const Duration(seconds: 5),
+        _ => Duration.zero,
+      };
+
   static RobotCommand? fromCode(int code) {
     for (final c in values) {
       if (c.code == code) return c;

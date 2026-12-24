@@ -1,9 +1,12 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../ble/robot_link.dart';
 import '../../protocol/robot_protocol.dart';
 import '../theme.dart';
 import '../widgets/section_card.dart';
+import '../widgets/status_bar.dart' show formatSigned;
 
 /// 1. sekme: BLE cihaz tarama/bağlantı, manuel komutlar ve komut olayları.
 class ControlPage extends StatelessWidget {
@@ -24,33 +27,43 @@ class ControlPage extends StatelessWidget {
   Widget build(BuildContext context) {
     return ListenableBuilder(
       listenable: link,
-      builder: (context, _) => ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          _ConnectionCard(
-            link: link,
-            simulationAvailable: simulationAvailable,
-            onSimulationChanged: onSimulationChanged,
-          ),
-          const SizedBox(height: 14),
+      builder: (context, _) {
+        final connection = _ConnectionCard(
+          key: const ValueKey('connection'),
+          link: link,
+          simulationAvailable: simulationAvailable,
+          onSimulationChanged: onSimulationChanged,
+        );
+        final controls = [
+          _PowerCard(key: const ValueKey('power'), link: link),
           SectionCard(
+            key: const ValueKey('manual'),
             title: 'Manuel Komut',
-            subtitle: 'Yalnızca geliştirme ve deneme içindir',
+            subtitle: 'Bir basış = bir hareket; robot kendisi durur',
             icon: Icons.gamepad_rounded,
             child: _DirectionPad(link: link),
           ),
-          const SizedBox(height: 14),
-          _PowerCard(link: link),
-          const SizedBox(height: 14),
-          _CommandEventsCard(link: link),
-        ],
-      ),
+        ];
+        // Bağlanınca Aç/Kapat ve DUR kaydırmadan görünsün diye üste geçer.
+        final cards = [
+          if (link.device == null) connection,
+          ...controls,
+          if (link.device != null) connection,
+          _CommandEventsCard(key: const ValueKey('events'), link: link),
+        ];
+        return ListView(
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 2),
+          children: [
+            for (final c in cards) Padding(key: c.key, padding: const EdgeInsets.only(bottom: 14), child: c),
+          ],
+        );
+      },
     );
   }
 }
 
 class _ConnectionCard extends StatefulWidget {
-  const _ConnectionCard({required this.link, required this.simulationAvailable, required this.onSimulationChanged});
+  const _ConnectionCard({super.key, required this.link, required this.simulationAvailable, required this.onSimulationChanged});
 
   final RobotLink link;
   final bool simulationAvailable;
@@ -246,10 +259,22 @@ class _ConnectionCardState extends State<_ConnectionCard> {
 }
 
 /// Robotu aç/kapat ve ESP32'yi yeniden başlat (BOOT/EN tuşuna basmak yerine).
-class _PowerCard extends StatelessWidget {
-  const _PowerCard({required this.link});
+class _PowerCard extends StatefulWidget {
+  const _PowerCard({super.key, required this.link});
 
   final RobotLink link;
+
+  @override
+  State<_PowerCard> createState() => _PowerCardState();
+}
+
+class _PowerCardState extends State<_PowerCard> {
+  RobotCommand? _pending;
+
+  /// Son güç komutunun başarısızlık nedeni (robot açılınca silinir).
+  String? _problem;
+
+  RobotLink get link => widget.link;
 
   @override
   Widget build(BuildContext context) {
@@ -262,10 +287,12 @@ class _PowerCard extends StatelessWidget {
         : on
         ? ('Açık', YtuColors.ok)
         : ('Kapalı', YtuColors.danger);
-    // Test sırasında yalnızca kapatmaya izin var (uygulama.md 4.3).
-    final toggleCmd = on ? RobotCommand.powerOff : RobotCommand.powerOn;
-    final toggleOk =
-        can && known && (!link.testMode || RobotLink.allowedInTest(toggleCmd));
+    // Durum bilinmiyorsa güvenli olan (KAPAT) sunulur. Test sırasında yalnızca
+    // kapatmaya izin var (uygulama.md 4.3).
+    final toggleCmd = known && !on ? RobotCommand.powerOn : RobotCommand.powerOff;
+    final off = toggleCmd == RobotCommand.powerOff;
+    final toggleOk = can && _pending != toggleCmd && (!link.testMode || RobotLink.allowedInTest(toggleCmd));
+    final problem = known && on ? null : _problem;
 
     return SectionCard(
       title: 'Robot Gücü',
@@ -275,46 +302,56 @@ class _PowerCard extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          FilledButton.icon(
+            key: const Key('power-toggle'),
+            onPressed: toggleOk ? () => _send(toggleCmd) : null,
+            style: FilledButton.styleFrom(
+              backgroundColor: off ? YtuColors.danger : YtuColors.ok,
+              foregroundColor: Colors.white,
+              minimumSize: const Size.fromHeight(60),
+            ),
+            icon: const Icon(Icons.power_settings_new_rounded, size: 28),
+            label: Text(
+              off ? 'Robotu Kapat' : 'Robotu Aç',
+              style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w800),
+            ),
+          ),
+          if (problem != null) ...[
+            const SizedBox(height: 8),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Icon(Icons.warning_amber_rounded, size: 18, color: YtuColors.danger),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    problem,
+                    style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: YtuColors.danger),
+                  ),
+                ),
+              ],
+            ),
+          ],
+          const SizedBox(height: 4),
           Row(
             children: [
               Expanded(
-                flex: 3,
-                child: FilledButton.icon(
-                  key: const Key('power-toggle'),
-                  onPressed: toggleOk ? () => _send(context, toggleCmd) : null,
-                  style: FilledButton.styleFrom(
-                    backgroundColor: on ? YtuColors.danger : YtuColors.ok,
-                    foregroundColor: Colors.white,
-                    minimumSize: const Size.fromHeight(48),
-                  ),
-                  icon: const Icon(Icons.power_settings_new_rounded),
-                  label: Text(on ? 'Robotu Kapat' : 'Robotu Aç'),
+                child: Text(
+                  !can
+                      ? 'Önce robota bağlanın.'
+                      : off
+                      ? 'Kapatınca motorlar durur, robot devrilir: tutun.'
+                      : 'Robotu dik tutun (eğim 20°\'den az), sonra Aç\'a basın.',
+                  style: const TextStyle(fontSize: 12, color: YtuColors.textMuted),
                 ),
               ),
-              const SizedBox(width: 10),
-              Expanded(
-                flex: 2,
-                child: OutlinedButton.icon(
-                  key: const Key('power-restart'),
-                  onPressed: can && !link.testMode
-                      ? () => _confirmRestart(context)
-                      : null,
-                  style: OutlinedButton.styleFrom(
-                    minimumSize: const Size.fromHeight(48),
-                  ),
-                  icon: const Icon(Icons.restart_alt_rounded),
-                  label: const Text('Yeniden Başlat'),
-                ),
+              TextButton.icon(
+                key: const Key('power-restart'),
+                onPressed: can && !link.testMode ? () => _confirmRestart(context) : null,
+                icon: const Icon(Icons.restart_alt_rounded, size: 18),
+                label: const Text('Yeniden Başlat'),
               ),
             ],
-          ),
-          const SizedBox(height: 10),
-          Text(
-            !can
-                ? 'Önce robota bağlanın.'
-                : 'Kapalıyken hareket komutları reddedilir. Yeniden başlatınca bağlantı '
-                      'birkaç saniye kopar ve uygulama kendiliğinden yeniden bağlanır.',
-            style: const TextStyle(fontSize: 12, color: YtuColors.textMuted),
           ),
         ],
       ),
@@ -327,36 +364,56 @@ class _PowerCard extends StatelessWidget {
       builder: (context) => AlertDialog(
         title: const Text('ESP32 yeniden başlatılsın mı?'),
         content: const Text(
-          'Robot durur, bağlantı birkaç saniye kopar ve ardından otomatik olarak geri gelir.',
+          'Robotu tutun: motorlar durur ve dengedeki robot devrilir. Bağlantı birkaç saniye kopar, '
+          'sonra kendiliğinden geri gelir. Robot kapalı başlar; dik tutup Robotu Aç\'a basın.',
         ),
         actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('Vazgeç'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('Yeniden Başlat'),
-          ),
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Vazgeç')),
+          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Yeniden Başlat')),
         ],
       ),
     );
-    if (ok == true && context.mounted) await _send(context, RobotCommand.restart);
+    if (ok == true && mounted) await _send(RobotCommand.restart);
   }
 
-  Future<void> _send(BuildContext context, RobotCommand c) async {
-    final messenger = ScaffoldMessenger.maybeOf(context);
-    final e = await link.send(c);
-    if (e.error != null) {
-      messenger
-        ?..hideCurrentSnackBar()
-        ..showSnackBar(
-          SnackBar(content: Text('${c.label} gönderilemedi: ${e.error}')),
-        );
-    }
+  Future<void> _send(RobotCommand c) async {
+    setState(() {
+      _pending = c;
+      _problem = null;
+    });
+    final (entry, status) = await link.sendAndConfirm(c);
+    if (!mounted) return;
+    setState(() {
+      _pending = null;
+      _problem = commandProblem(link, entry, status);
+    });
   }
 }
 
+/// Komut robotta uygulanmadıysa kullanıcıya gösterilecek neden, yoksa null.
+String? commandProblem(RobotLink link, CommandLogEntry entry, CommandStatus? status) {
+  final c = entry.command!;
+  if (entry.ignored) return null;
+  if (entry.error != null) return '${c.label} gönderilemedi: ${entry.error}';
+  return switch (status) {
+    CommandStatus.applied => null,
+    CommandStatus.rejected when c == RobotCommand.powerOn =>
+      link.tiltDeg.abs() >= 20
+          ? 'Robot açılmadı: yatık ya da çok eğik (şu an ${formatSigned(link.tiltDeg)}°). '
+                'Robotu dik tutun (eğim 20°\'den az) ve yeniden deneyin.'
+          : 'Robot açılmadı: eğim 20°\'yi aşıyor ya da eğim sensörü (IMU) okunamıyor. '
+                'Robotu dik tutup yeniden deneyin; sürerse sensör bağlantısını kontrol edin.',
+    CommandStatus.rejected when c.isMotion && link.isConnected && !link.motorsEnabled =>
+      '${c.label} reddedildi: robot kapalı. Önce Robotu Aç\'a basın.',
+    CommandStatus.rejected when c.isMotion =>
+      '${c.label} reddedildi: robot hâlâ önceki hareketini yapıyor ya da eldiven bağlı '
+          '(eldiven bağlıyken telefondan hareket komutu alınmaz).',
+    CommandStatus.rejected => '${c.label} robot tarafından reddedildi.',
+    CommandStatus.invalid => 'Robotun yazılımı ${c.label} komutunu tanımıyor. Robot yazılımını güncelleyin.',
+    // Yeniden başlatmada cevap gelmeden bağlantı kopabilir.
+    _ => c == RobotCommand.restart ? null : 'Robot ${c.label} komutuna cevap vermedi.',
+  };
+}
 
 class _DirectionPad extends StatelessWidget {
   const _DirectionPad({required this.link});
@@ -367,10 +424,14 @@ class _DirectionPad extends StatelessWidget {
   Widget build(BuildContext context) {
     const gap = 10.0;
     final can = link.canSend;
-    final moveOk = can && !link.testMode;
+    // Hareket sürerken yön tuşları kilitlidir: bir basış tek komuttur. DUR hep açık.
+    final active = link.activeMotion;
+    final poweredOff = can && link.isConnected && !link.motorsEnabled;
+    final moveOk = can && !link.testMode && active == null && !poweredOff;
     Widget btn(RobotCommand c, IconData icon, String label, {bool stop = false}) => _PadButton(
       icon: icon,
       label: label,
+      amount: c.phoneAmount,
       stop: stop,
       onPressed: (stop ? can : moveOk) ? () => _send(context, c) : null,
     );
@@ -424,8 +485,14 @@ class _DirectionPad extends StatelessWidget {
               child: Text(
                 !can
                     ? 'Komut göndermek için önce robota bağlanın.'
-                    : 'Kabul testlerinde komutlar yalnızca eldivenden gelir. '
-                          'Test sırasında yalnızca DUR aktif kalır.',
+                    : link.testMode
+                    ? 'Test sürüyor: yalnızca DUR ve Robotu Kapat aktif.'
+                    : poweredOff
+                    ? 'Robot kapalı. Robotu dik tutup Robotu Aç\'a basın.'
+                    : active != null
+                    ? 'Robot ${active.label} hareketini yapıyor (${active.phoneAmount}). DUR ile kesebilirsiniz.'
+                    : 'İLERİ/GERİ yaklaşık 1 m gider, SOL/SAĞ yaklaşık 90° döner. '
+                          'Kabul testlerinde komutlar eldivenden gelir (eldivende 0,5 m).',
                 style: const TextStyle(fontSize: 12, color: YtuColors.textMuted),
               ),
             ),
@@ -437,43 +504,89 @@ class _DirectionPad extends StatelessWidget {
 
   Future<void> _send(BuildContext context, RobotCommand c) async {
     final messenger = ScaffoldMessenger.maybeOf(context);
-    final e = await link.send(c);
-    if (e.error != null) {
+    final (entry, status) = await link.sendAndConfirm(c);
+    final problem = commandProblem(link, entry, status);
+    if (problem != null && messenger != null && messenger.mounted) {
       messenger
-        ?..hideCurrentSnackBar()
-        ..showSnackBar(SnackBar(content: Text('${c.label} gönderilemedi: ${e.error}')));
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(problem)));
     }
   }
 }
 
-class _PadButton extends StatelessWidget {
-  const _PadButton({required this.icon, required this.label, required this.onPressed, this.stop = false});
+class _PadButton extends StatefulWidget {
+  const _PadButton({required this.icon, required this.label, required this.onPressed, this.amount, this.stop = false});
 
   final IconData icon;
   final String label;
+
+  /// Hareketin miktarı ("1 m", "90°").
+  final String? amount;
   final bool stop;
   final VoidCallback? onPressed;
 
   @override
+  State<_PadButton> createState() => _PadButtonState();
+}
+
+class _PadButtonState extends State<_PadButton> {
+  /// DUR bu dokunuşta parmak değer değmez gönderildi mi.
+  bool _sentOnDown = false;
+
+  @override
   Widget build(BuildContext context) {
+    final stop = widget.stop;
+    final onPressed = widget.onPressed;
     return Expanded(
       child: AspectRatio(
-        aspectRatio: 1,
-        child: FilledButton(
-          onPressed: onPressed,
-          style: FilledButton.styleFrom(
-            padding: EdgeInsets.zero,
-            backgroundColor: stop ? YtuColors.gold : YtuColors.navy,
-            foregroundColor: stop ? YtuColors.navy : Colors.white,
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(stop ? 100 : 20)),
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(icon, size: stop ? 38 : 32),
-              const SizedBox(height: 2),
-              Text(label, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w800, letterSpacing: 0.5)),
-            ],
+        aspectRatio: 1.4,
+        // DUR parmağın kalkmasını beklemez: basılı tutulsa ya da parmak kaysa da gider.
+        child: Listener(
+          onPointerDown: stop && onPressed != null
+              ? (_) {
+                  _sentOnDown = true;
+                  onPressed();
+                }
+              : null,
+          // Parmak düğmenin dışında kalktıysa onPressed gelmez; işaret bir sonraki basışa kalmasın.
+          onPointerUp: (_) => scheduleMicrotask(() => _sentOnDown = false),
+          onPointerCancel: (_) => _sentOnDown = false,
+          child: FilledButton(
+            onPressed: onPressed == null
+                ? null
+                : () {
+                    if (_sentOnDown) {
+                      _sentOnDown = false;
+                      return;
+                    }
+                    onPressed(); // yön tuşları ve erişilebilirlik dokunuşu
+                  },
+            style: FilledButton.styleFrom(
+              padding: EdgeInsets.zero,
+              backgroundColor: stop ? YtuColors.gold : YtuColors.navy,
+              foregroundColor: stop ? YtuColors.navy : Colors.white,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(stop ? 100 : 20)),
+            ),
+            // Büyük yazı boyutunda taşmasın diye küçülür.
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(widget.icon, size: stop ? 34 : 28),
+                  const SizedBox(height: 2),
+                  Text(
+                    widget.label,
+                    style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w800, letterSpacing: 0.5),
+                  ),
+                  if (widget.amount != null)
+                    Text(
+                      widget.amount!,
+                      style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: YtuColors.gold),
+                    ),
+                ],
+              ),
+            ),
           ),
         ),
       ),
@@ -482,7 +595,7 @@ class _PadButton extends StatelessWidget {
 }
 
 class _CommandEventsCard extends StatelessWidget {
-  const _CommandEventsCard({required this.link});
+  const _CommandEventsCard({super.key, required this.link});
 
   final RobotLink link;
 

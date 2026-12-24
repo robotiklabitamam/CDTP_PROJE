@@ -10,8 +10,8 @@ import '../../test_engine/test_trace.dart';
 import '../../test_engine/thresholds.dart';
 import '../../vision/camera_session.dart';
 import '../../vision/motion_analyzer.dart';
-import '../../vision/vision_config.dart';
 import '../theme.dart';
+import '../widgets/aruco_settings_card.dart';
 import '../widgets/camera_view.dart';
 import '../widgets/result_view.dart';
 import '../widgets/section_card.dart';
@@ -109,10 +109,8 @@ class _TestPageState extends State<TestPage> {
     final v = widget.camera.vision;
     return [
       ('BLE bağlı ve son 2 s içinde telemetri geldi', widget.link.isConnected && !widget.link.isStale),
-      ('Kamera açık ve robot marker\'ı (ID 0) görüntüde', widget.camera.isOpen && v.isVisible(VisionConfig.robotId)),
-      ('İlaç kutusu marker\'ı (ID 1) görüntüde', v.isVisible(VisionConfig.boxId)),
-      ('Kalibrasyon yapıldı', v.calibration != null),
-      ('Zemin düzlemi kestirildi', v.tracker.plane.plane != null),
+      ('Robot açık (Kontrol sekmesinde Robotu Aç)', widget.link.isConnected && widget.link.motorsEnabled),
+      ('Kamera açık ve robot marker\'ı (ID ${v.settings.robotId}) görüntüde', widget.camera.isOpen && v.robotVisible),
     ];
   }
 
@@ -171,28 +169,10 @@ class _TestPageState extends State<TestPage> {
             if (!busy && phase != RunPhase.done) ...[
               const SizedBox(height: 14),
               _PreflightCard(checks: checks),
+              const SizedBox(height: 14),
+              ArucoSettingsCard(vision: widget.camera.vision),
             ],
             const SizedBox(height: 14),
-            Row(
-              children: [
-                Expanded(
-                  child: OutlinedButton.icon(
-                    onPressed: busy ? null : () => showCalibrationDialog(context, widget.camera.vision),
-                    icon: const Icon(Icons.tune_rounded),
-                    label: const Text('Kalibrasyon'),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: OutlinedButton.icon(
-                    onPressed: busy ? null : () => widget.camera.vision.tracker.reset(),
-                    icon: const Icon(Icons.restart_alt_rounded),
-                    label: const Text('Zemini Sıfırla'),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 10),
             Row(
               children: [
                 Expanded(
@@ -416,12 +396,12 @@ class _TestPageState extends State<TestPage> {
   static String _instructions(SubTest t) => switch (t) {
         SubTest.o1Balance => 'Robotu dengede ve kutuyla bırakın, Testi Başlat\'a basın. 30 s dolunca test biter.',
         SubTest.o1Forward || SubTest.o1Backward =>
-          'Robotun ${t == SubTest.o1Forward ? 'önünde' : 'arkasında'} ~1,5 m boş alan bırakın. Uygulama robotu kendisi '
-              '${t == SubTest.o1Forward ? 'İLERİ' : 'GERİ'} sürer, ~1 m\'de DUR gönderir; robot 3 s durunca test biter.',
+          'Robotun ${t == SubTest.o1Forward ? 'önünde' : 'arkasında'} ~1,5 m boş alan bırakın ve yolun tamamı kadrajda olsun. Uygulama bir kez '
+              '${t == SubTest.o1Forward ? 'İLERİ' : 'GERİ'} gönderir, robot ~1 m gidip kendisi durur; 3 s durunca test biter.',
         SubTest.o1TiltRecovery => 'Testi başlatın. Robotu ~+10° eğip ~2 s tutun ve bırakın; toparlanınca '
             '~−10° eğip ~2 s tutun ve bırakın. İki yön ölçülünce test biter.',
-        _ => 'Testi başlatın, eldivenden ${_cmdName(t)} verin, robot hareketini yapınca eldivenden DUR verin. '
-            'Robot durunca test biter.',
+        _ => 'Testi başlatın, eldivenden ${_cmdName(t)} verin ve eli düzeltin (DUR). Robot '
+            '${t == SubTest.o2Left || t == SubTest.o2Right ? '~90° dönüp' : '~0,5 m gidip'} kendisi durunca test biter.',
       };
 
   static String _cmdName(SubTest t) => switch (t) {
@@ -684,6 +664,11 @@ class _ResultCard extends StatelessWidget {
             ),
             const SizedBox(height: 10),
             CriteriaTable(criteria: r.criteria),
+            if (r.notMeasured.isNotEmpty)
+              const Text(
+                'Uygulama kutuyu ölçmedi: kutunun düşmediğini gözle doğrulayın.',
+                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: YtuColors.warning),
+              ),
             const SizedBox(height: 10),
             if (runner.record != null)
               Text(

@@ -138,7 +138,25 @@ void main() {
       expect(crit(evaluate(gone, d), 'box_on_robot').pass, isFalse);
       expect(checkAutoEnd(gone, const Duration(seconds: 17)), EndReason.boxDropped);
       expect(crit(evaluate(box((t) => t < 15 ? (0, -0.02) : (0.03, -0.02)), d), 'box_on_robot').pass, isTrue);
-      expect(crit(evaluate(box((_) => null), d), 'box_on_robot').pass, isFalse);
+    });
+
+    test('kutu marker\'ı yoksa: ölçülmedi, geçti sayılmaz ama sonucu da engellemez', () {
+      final t = synth(SubTest.o1Balance, seconds: 30, pose: (_) => (0, 1.2, 0), box: (_) => null);
+      final e = evaluate(t, const Duration(seconds: 30));
+      final c = crit(e, 'box_on_robot');
+      expect(c.notMeasured, isTrue);
+      expect(c.pass, isFalse);
+      expect(c.measured, contains('ölçülmedi'));
+      expect(e.pass, isTrue, reason: why(e));
+      expect(e.notMeasured, [c]);
+      // Kayda null yazılır ve geri okununca yine ölçülmedi olur; eski kayıtlar da okunur.
+      expect(c.toJson()['pass'], isNull);
+      expect(Criterion.fromJson(c.toJson()).notMeasured, isTrue);
+      final old = Criterion.fromJson({...c.toJson(), 'pass': false});
+      expect(old.failed, isTrue);
+      // Ölçülmeyen kutu, başka bir kriterin kalmasını örtmez.
+      final drift = synth(SubTest.o1Balance, seconds: 30, pose: (t) => (0.2 * t / 30, 1.2, 0), box: (_) => null);
+      expect(evaluate(drift, const Duration(seconds: 30)).pass, isFalse);
     });
 
     test('otomatik bitiş: 30 s dolunca, düşmede ve marker kaybında', () {
@@ -320,8 +338,8 @@ void main() {
       }
     });
 
-    test('~90°: 70° ve 110° kalır; 75° ve 105° geçer; ters yön kalır', () {
-      for (final (deg, ok) in [(70.0, false), (75.0, true), (105.0, true), (110.0, false)]) {
+    test('~90°: 74° ve 106° kalır; 76° ve 104° geçer; ters yön kalır', () {
+      for (final (deg, ok) in [(74.0, false), (76.0, true), (104.0, true), (106.0, false)]) {
         final t = glove(SubTest.o2Right, deg: deg);
         final e = evaluate(t, endOf(t));
         expect(crit(e, 'amount').pass, ok, reason: '$deg → ${crit(e, 'amount').measured}');
@@ -341,11 +359,49 @@ void main() {
       expect(e.pass, isFalse);
     });
 
+    test('el hemen düzelir (DUR hareket sürerken gelir), robot 0,5 m\'yi tamamlayıp durur → GEÇTİ', () {
+      for (final task in [SubTest.o2Forward, SubTest.o2Left]) {
+        final turning = task == SubTest.o2Left;
+        final t = synth(
+          task,
+          seconds: 8,
+          pose: turning ? turn(start: 2.8) : drive(start: 2.8, distance: 0.5, speed: 0.2),
+          commands: [cmd(2, code: task.commandCode!), cmd(2.4, code: 0)],
+        );
+        // Tepkiden önce ve yoldayken test bitmez.
+        for (final s in [2.6, 3.5, 4.0]) {
+          expect(checkAutoEnd(t, _d(s)), isNull, reason: '${task.id} $s s');
+        }
+        final endAt = [for (var s = 4.0; s < 8; s += 0.1) s].firstWhere((s) => checkAutoEnd(t, _d(s)) != null);
+        expect(checkAutoEnd(t, _d(endAt)), EndReason.robotStopped);
+        final cut = TestTrace(
+          task: task,
+          poses: [for (final p in t.poses) if (p.t <= _d(endAt)) p],
+          telemetry: t.telemetry,
+          commands: t.commands,
+        );
+        final e = evaluate(cut, _d(endAt));
+        expect(e.pass, isTrue, reason: '${task.id} $endAt s: ${why(e)}');
+      }
+    });
+
+    test('hareket komuttan 10 s sonra hâlâ sürüyorduysa "geç durdu"', () {
+      final t = synth(
+        SubTest.o2Forward,
+        seconds: 16,
+        pose: drive(start: 2.5, distance: 0.5, speed: 0.045),
+        commands: [cmd(2), cmd(2.4, code: 0)],
+      );
+      final e = evaluate(t, endOf(t));
+      expect(crit(e, 'amount').pass, isTrue);
+      expect(crit(e, 'stop').pass, isFalse, reason: why(e));
+    });
+
     test('otomatik bitiş: DUR\'dan sonra robot durunca', () {
       final t = glove(SubTest.o2Forward, after: 5);
       const stopAt = 2 + 0.5 + 2 + 0.3; // DUR anı
-      expect(checkAutoEnd(t, _d(stopAt + 1)), isNull);
-      expect(checkAutoEnd(t, _d(stopAt + 3.1)), EndReason.robotStopped);
+      expect(checkAutoEnd(t, _d(stopAt + 0.8)), isNull);
+      expect(checkAutoEnd(t, _d(stopAt + 1.2)), EndReason.robotStopped);
       final noStop = glove(SubTest.o2Forward, sendStop: false, after: 10);
       expect(checkAutoEnd(noStop, endOf(noStop)), isNull);
       expect(checkAutoEnd(noStop, const Duration(seconds: 60)), EndReason.timeout);

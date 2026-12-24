@@ -1,6 +1,11 @@
+import 'package:cdtp_robot_app/ble/fake_robot_link.dart';
+import 'package:cdtp_robot_app/ble/robot_link.dart';
 import 'package:cdtp_robot_app/main.dart';
+import 'package:cdtp_robot_app/ui/pages/control_page.dart';
+import 'package:cdtp_robot_app/vision/vision_settings.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   Future<void> pumpApp(WidgetTester tester) async {
@@ -33,6 +38,8 @@ void main() {
   testWidgets('Kontrol ve Test butonları basılınca hata vermiyor', (tester) async {
     await pumpApp(tester);
     for (final label in ['Cihaz Ara', 'Bağlan', 'İLERİ', 'DUR']) {
+      await tester.ensureVisible(find.text(label));
+      await tester.pump();
       await tester.tap(find.text(label));
       await tester.pump();
     }
@@ -46,7 +53,7 @@ void main() {
     await tester.pump();
     expect(find.textContaining('Ö2.3 · Eldivenden SOLA DÖN'), findsOneWidget);
 
-    await tester.scrollUntilVisible(find.text('Testi Başlat'), 200);
+    await tester.scrollUntilVisible(find.text('Testi Başlat'), 200, scrollable: find.byType(Scrollable).first);
     await tester.tap(find.text('Testi Başlat'));
     await tester.tap(find.text('Testi Bitir'));
     await tester.pump();
@@ -61,10 +68,13 @@ void main() {
       expect(find.text(t), findsOneWidget);
     }
     expect(find.textContaining('0/4 alt test · puan 0/20'), findsOneWidget);
-    await tester.scrollUntilVisible(find.text('Kalibrasyon yapıldı'), 200);
-    expect(find.text('BLE bağlı ve son 2 s içinde telemetri geldi'), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('BLE bağlı ve son 2 s içinde telemetri geldi'), 200, scrollable: find.byType(Scrollable).first);
+    expect(find.text('Kamera açık ve robot marker\'ı (ID 0) görüntüde'), findsOneWidget);
+    // Kutu marker'ı ve kalibrasyon şart değil.
+    expect(find.textContaining('İlaç kutusu marker'), findsNothing);
+    expect(find.text('Kalibrasyon yapıldı'), findsNothing);
     expect(find.byIcon(Icons.cancel_rounded), findsWidgets);
-    await tester.scrollUntilVisible(find.text('Testi Başlat'), 200);
+    await tester.scrollUntilVisible(find.text('Testi Başlat'), 200, scrollable: find.byType(Scrollable).first);
     final start = find.ancestor(of: find.text('Testi Başlat'), matching: find.bySubtype<ButtonStyleButton>());
     expect(tester.widget<ButtonStyleButton>(start).onPressed, isNull);
     final stop = find.ancestor(of: find.text('Testi Bitir'), matching: find.bySubtype<ButtonStyleButton>());
@@ -94,12 +104,12 @@ void main() {
     await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 200)));
     await tester.pump();
 
-    final button = find.ancestor(of: find.text('Kalibre Et'), matching: find.bySubtype<ButtonStyleButton>());
+    final button = find.ancestor(of: find.text('Kalibre Et'), matching: find.bySubtype<ButtonStyleButton>()).first;
     tester.widget<ButtonStyleButton>(button).onPressed!();
     await tester.pumpAndSettle();
     expect(find.text('ID 0 görünmüyor'), findsOneWidget);
 
-    await tester.enterText(find.byType(TextField), '50');
+    await tester.enterText(find.descendant(of: find.byType(AlertDialog), matching: find.byType(TextField)), '50');
     await tester.tap(find.text('Uygula'));
     await tester.pump();
     expect(find.textContaining('yeterince görülmedi'), findsOneWidget);
@@ -122,14 +132,40 @@ void main() {
     await tester.pump(const Duration(milliseconds: 400));
     await tester.pump(const Duration(milliseconds: 100));
     expect(find.text('Bağlı'), findsWidgets);
-    expect(find.text('Bağlantıyı Kes'), findsOneWidget);
 
+    // Bağlıyken Aç/Kapat ve DUR kaydırmadan görünür; butonlarda miktar yazar.
+    await tester.tap(find.text('Robotu Aç'));
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pump(const Duration(seconds: 1));
+    for (final t in ['Robotu Kapat', 'İLERİ', 'SOL', 'DUR', 'SAĞ', 'GERİ']) {
+      expect(tester.getRect(find.text(t)).bottom, lessThan(764), reason: t); // alt çubuğun üstünde
+    }
+    expect(find.text('1 m'), findsNWidgets(2));
+    expect(find.text('90°'), findsNWidgets(2));
+
+    // Peş peşe dokunma tek komuttur.
+    await tester.tap(find.text('İLERİ'));
     await tester.tap(find.text('İLERİ'));
     await tester.pump(const Duration(milliseconds: 200));
-    await tester.scrollUntilVisible(find.text('Telefon'), 200);
-    expect(find.text('İLERİ'), findsNWidgets(2)); // buton + olay satırı
-    expect(find.text('60 ms'), findsOneWidget);
-    expect(find.byIcon(Icons.check_circle_rounded), findsOneWidget);
+    await tester.tap(find.text('SOL'));
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(find.textContaining('İLERİ hareketini yapıyor'), findsOneWidget);
+    // DUR basılı tutulurken bile (parmak kalkmadan) gider.
+    final press = await tester.startGesture(tester.getCenter(find.text('DUR')));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.textContaining('İLERİ hareketini yapıyor'), findsNothing); // kilit kalktı
+    await press.up(); // parmak kalkınca ikinci DUR gitmez
+    await tester.pump(const Duration(milliseconds: 300));
+    final pos = tester.state<ScrollableState>(find.byType(Scrollable).first).position;
+    for (var i = 0; i < 4; i++) {
+      pos.jumpTo(pos.maxScrollExtent);
+      await tester.pump();
+    }
+    expect(find.text('Bağlantıyı Kes'), findsOneWidget);
+    final rows = find.byIcon(Icons.check_circle_rounded);
+    expect(rows, findsNWidgets(3)); // AÇ + İLERİ + DUR, ikişer değil birer kez
+    expect(find.text('Telefon'), findsNWidgets(3));
+    expect(find.text('60 ms'), findsNWidgets(3));
   });
 
   testWidgets('Kontrol: Robotu Kapat → durum Kapalı, Robotu Aç görünür', (
@@ -145,6 +181,10 @@ void main() {
     await tester.scrollUntilVisible(find.byKey(const Key('power-toggle')), 200);
     await tester.ensureVisible(find.byKey(const Key('power-toggle')));
     await tester.pump();
+    expect(find.text('Kapalı'), findsOneWidget); // robot kapalı başlar
+    await tester.tap(find.text('Robotu Aç'));
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.pump(const Duration(seconds: 1));
     expect(find.text('Açık'), findsOneWidget);
     await tester.tap(find.text('Robotu Kapat'));
     await tester.pump(const Duration(milliseconds: 200));
@@ -155,7 +195,65 @@ void main() {
     await tester.tap(find.text('Yeniden Başlat'));
     await tester.pumpAndSettle();
     expect(find.text('ESP32 yeniden başlatılsın mı?'), findsOneWidget);
+    expect(find.textContaining('Robotu tutun'), findsOneWidget);
     await tester.tap(find.text('Vazgeç'));
     await tester.pumpAndSettle();
+  });
+
+  testWidgets('Kontrol: robot yatıkken Robotu Aç reddedilir ve neden gösterilir', (tester) async {
+    tester.view.physicalSize = const Size(1170, 2532);
+    tester.view.devicePixelRatio = 3;
+    addTearDown(tester.view.reset);
+    final link = FakeRobotLink()..forcedTiltDeg = -52;
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(body: ControlPage(link: link, simulationAvailable: false, onSimulationChanged: (_) {})),
+    ));
+    link.connect(const FoundDevice(id: FakeRobotLink.fakeId, name: 'sim', rssi: -40, isRobot: true));
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pump();
+    // Kapalıyken yön tuşları kilitli, arayüz AÇ'a yönlendirir.
+    expect(find.text('Kapalı'), findsOneWidget);
+    expect(find.textContaining('Robot kapalı. Robotu dik tutup'), findsOneWidget);
+    await tester.tap(find.text('GERİ'));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(link.commandLog, isEmpty);
+
+    await tester.tap(find.text('Robotu Aç'));
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pump();
+    expect(find.textContaining('Robot açılmadı: yatık ya da çok eğik (şu an −52.0°)'), findsOneWidget);
+
+    link.forcedTiltDeg = 2;
+    await tester.tap(find.text('Robotu Aç'));
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('Açık'), findsOneWidget);
+    expect(find.textContaining('Robot açılmadı'), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+    link.dispose();
+    await tester.pump(const Duration(seconds: 1));
+  });
+
+  testWidgets('Test: marker ID elle girilir, geçersizi reddedilir, kalıcı saklanır', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    await pumpApp(tester);
+    await tester.tap(find.widgetWithText(NavigationDestination, 'Test'));
+    await tester.pump();
+    final id = find.byKey(const Key('aruco-id'));
+    await tester.scrollUntilVisible(id, 200, scrollable: find.byType(Scrollable).first);
+    await tester.enterText(id, '50');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pump();
+    expect(find.textContaining('ID 0–49 arasında olmalı'), findsOneWidget);
+    expect((await VisionSettingsStore.load()).robotId, 0);
+
+    await tester.enterText(id, '7');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pump();
+    expect(find.textContaining('ID 0–49'), findsNothing);
+    expect((await VisionSettingsStore.load()).robotId, 7);
+    await tester.scrollUntilVisible(find.textContaining('robot marker\'ı (ID 7)'), -200, scrollable: find.byType(Scrollable).first);
+    await tester.tap(find.widgetWithText(NavigationDestination, 'Kontrol'));
+    await tester.pump();
   });
 }

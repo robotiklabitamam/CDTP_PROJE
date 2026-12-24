@@ -7,10 +7,10 @@ Tam spesifikasyon: [`uygulama.md`](uygulama.md).
 
 | Sekme | Şu an |
 |---|---|
-| Kontrol | BLE tarama/bağlantı, yön tuşları ve DUR, komut olayları. Test sürerken yalnızca DUR gönderilebilir. |
+| Kontrol | BLE tarama/bağlantı, **Robotu Aç / Kapat**, yön tuşları (bir basış = bir hareket: 1 m ya da 90°, robot kendisi durur) ve DUR, komut olayları. Test sürerken yalnızca DUR ve Robotu Kapat gönderilebilir. |
 | Test | Şartname 8. bölüm: **Ö1** ve **Ö2**'nin 4'er alt testi. Her alt test otomatik **GEÇTİ = 5 / KALDI = 0**; oturum puanı __/20. Ö3 ve Ö5 "yakında".
 | Kayıtlar | **Değerlendirme kayıt formu** (8.1: Ö1…Ö5 × 4 alt test, __/100), oturumlar, video, kriter tablosu, komut/tepki süreleri ve **bütünlük doğrulaması** (✓ / ✗). Düzenleme ve silme yok. |
-| Debug (geçici) | Kamera + ArUco tespiti (DICT_4X4_50, 1 cm, 1080p; ID 0 robot, 1 ilaç kutusu, 2 şarj istasyonu), **Kalibre Et**, 1 Hz hareket kararı, ham telemetri. |
+| Debug (geçici) | Kamera + ArUco tespiti (DICT_4X4_50, 1080p; elle girilen tek ID), ArUco ayarları, isteğe bağlı **Kalibre Et**, 1 Hz hareket kararı, ham telemetri. |
 
 ## Testler (lib/test_engine)
 
@@ -19,8 +19,8 @@ Değerlendiriciler saf Dart'tır (`evaluators.dart`), eşiklerin hepsi `threshol
 
 **Oturum:** Bir ölçütün dört alt testi bir oturumdur. Oturumda her alt test bir kez koşulur; tekrar için "Yeni Oturum" açılır (eski kayıtlar silinmez, formda her ölçütün son oturumu, puanda alt testin ilk denemesi sayılır).
 
-**Ön kontrol** (hepsi sağlanmadan "Testi Başlat" pasif): BLE bağlı ve telemetri taze, robot (ID 0) ve kutu (ID 1) marker'ı görüntüde, kalibrasyon yapılmış, zemin düzlemi kestirilmiş.
-Bütün alt testlerde: kutu düşerse (5 cm kayma ya da robot görünürken 1 s+ görünmeme) ve |eğim| > 45° (düşme) olursa alt test kalır.
+**Ön kontrol** (hepsi sağlanmadan "Testi Başlat" pasif): BLE bağlı ve telemetri taze, robot açık, girilen ID'li robot marker'ı görüntüde. Kutu marker'ı ve kalibrasyon şart değildir.
+Bütün alt testlerde |eğim| > 45° (düşme) olursa alt test kalır. Kutu marker'ı (ID 1) isteğe bağlıdır: izleniyorsa kutu düşünce (5 cm kayma ya da robot görünürken 1 s+ görünmeme) alt test kalır; izlenmiyorsa kriter "ölçülmedi" yazılır, sonucu etkilemez ve kutu gözle doğrulanır.
 
 | Alt test | GEÇTİ koşulu (hepsi) | Otomatik bitiş |
 |---|---|---|
@@ -28,11 +28,11 @@ Bütün alt testlerde: kutu düşerse (5 cm kayma ya da robot görünürken 1 s+
 | **Ö1.2** ~1 m ileri + 3 s dur | yön ileri, net mesafe 0,8–1,2 m, sonda ≥ 3 s durma | yol alıp 3 s durunca |
 | **Ö1.3** ~1 m geri + 3 s dur | yön geri, net mesafe 0,8–1,2 m, sonda ≥ 3 s durma | yol alıp 3 s durunca |
 
-**Ö1 otomatik:** Ö1.2/Ö1.3'te robotu uygulama sürer: başlangıç konumu ölçülünce (2 s) İLERİ/GERİ gönderir, kamerada 0,95 m gidilince DUR gönderir (frenleme payı). 4 s içinde hareket yoksa ya da robot görünmez olursa DUR gönderilir; test elle bitirilirse de önce DUR gider. Bu komutlar "elle komut" sayılmaz (`manual_command_used` false), rapora `auto_drive` olarak yazılır. "Ö1.1 → Ö1.3 otomatik sırayla" açıkken bir alt test bitince 5 s geri sayımla sıradaki başlar; Ö1.4 elle eğme gerektirdiği için sıra orada durur.
+**Ö1 otomatik:** Ö1.2/Ö1.3'te robotu uygulama sürer: başlangıç konumu ölçülünce (2 s) **tek** İLERİ/GERİ gönderir, robot ~1 m'yi kendisi ölçüp durur. DUR yalnız güvenlik için gider: 4 s içinde hareket yoksa, 1,3 m aşılırsa ya da 15 s'de bitmezse; test elle bitirilirse de önce DUR gider. Bu komutlar "elle komut" sayılmaz (`manual_command_used` false), rapora `auto_drive` olarak yazılır. "Ö1.1 → Ö1.3 otomatik sırayla" açıkken bir alt test bitince 5 s geri sayımla sıradaki başlar; Ö1.4 elle eğme gerektirdiği için sıra orada durur.
 | **Ö1.4** ±10° toparlanma | robot ≥ +7° ve ≥ −7°'ye eğik tutulup bırakılır; **ikisinde de** bırakıldıktan sonra 10 s içinde \|eğim\| ≤ 5° (2 ardışık paket) | iki yön ölçülünce |
-| **Ö2.1–2.4** İLERİ / GERİ / SOLA / SAĞA | komut **eldivenden** ve doğru komut; **2 s içinde fiziksel tepki**; ileri/geri 0,4–0,6 m, dönüş 72–108° doğru yöne; ardından **eldivenden DUR** ve DUR'dan 2 s sonra robot hareketsiz; denge korunur | DUR'dan sonra robot durunca |
+| **Ö2.1–2.4** İLERİ / GERİ / SOLA / SAĞA | komut **eldivenden** ve doğru komut; **2 s içinde fiziksel tepki**; ileri/geri 0,4–0,6 m, dönüş 75–105° doğru yöne; **eldivenden DUR** gelir ve robot komuttan sonra en geç 10 s içinde (DUR daha geç gelirse DUR + 2 s) durur; denge korunur | DUR'dan sonra robot durunca |
 
-Notlar: Tepki süresi, `CMD_EVENT`'in telefona ulaştığı andan robotun 4 cm / 10° oynadığı ana kadardır. Ö1.4 eğimi 1 Hz telemetriden ölçülür (±1 s çözünürlük). "Yaklaşık 0,5 m / 90°" toleransı şartnamede yazmadığı için Ö1'deki 1 m ± %20 ile aynı oran seçildi (`thresholds.dart`).
+Notlar: Tepki süresi, `CMD_EVENT`'in telefona ulaştığı andan robotun 4 cm / 10° oynadığı ana kadardır. Ö1.4 eğimi 1 Hz telemetriden ölçülür (±1 s çözünürlük). "Yaklaşık 0,5 m / 90°" toleransı şartnamede yazmaz: 0,4–0,6 m (Ö1'deki 1 m ± %20 ile aynı oran) ve 75–105° bizim seçimimizdir (`thresholds.dart`). El düzelince gelen DUR robotun ölçülü hareketini kesmediği için durma süresi komuttan sayılır.
 
 ## Kayıtlar ve değiştirilemezlik (lib/records)
 
@@ -64,10 +64,12 @@ assets/images/ ytu_logo.webp
 
 ## Görüntü hattı (lib/vision)
 
-1. Kamera kareleri (720p, YUV420'nin Y düzlemi) ayrı bir isolate'te en fazla 15 Hz işlenir; meşgulken gelen kare düşürülür.
+1. Kamera kareleri (1080p, YUV420'nin Y düzlemi) ayrı bir isolate'te en fazla 15 Hz işlenir; meşgulken gelen kare düşürülür.
 2. `aruco_detector.dart`: uyarlamalı eşik → kontur → dörtgen → 6x6 hücre okuma → `DICT_4X4_50` (native kütüphane yok; OpenCV ile karşılaştırıldı).
-3. **Kalibre Et**: ID 0 marker kameraya dik, girilen mesafede tutulur → `fx = kenar_px · Z / 0,05 m` (telefonda saklanır).
-4. Zemin düzlemi son ~90 kareden kestirilir: köşe ışınları doğru düzleme indirilince her karede 1 cm'lik kare çıkmalıdır. Robotun zemindeki x, y ve yön açısı bu düzlemden ölçülür.
+3. Kalibrasyon gerekmez (iPhone varsayılan odak uzaklığı). İsteğe bağlı **Kalibre Et**: marker kameraya dik, girilen mesafede tutulur → `fx = kenar_px · Z / marker kenarı` (telefonda saklanır).
+4. Zemin düzlemi son ~90 kareden kestirilir: köşe ışınları doğru düzleme indirilince her karede marker boyunda kare çıkmalıdır; kamera yüksekliği (varsayılan 80 cm) gevşek ön bilgidir. Test sırasında düzlem bütün yolla iyileştirilir ve bütün pozlar yeniden hesaplanır. Robotun zemindeki x, y ve yön açısı bu düzlemden ölçülür.
 5. Her saniye, ~1 s önceki ve son 0,4 s'lik pencerelerin **medyan** pozları karşılaştırılır (denge titremesi bastırılır): dönüş ≥ 15°/s → dönüyor (sol/sağ), hız ≥ 5 cm/s → hareket ediyor (ileri/geri), aksi hâlde dengede.
 
-Robot marker'ı üst yüzeye **yere paralel**, marker'ın üst kenarı robotun **önüne** bakacak şekilde yapıştırılır (önizlemede kırmızı nokta = marker'ın sol üst köşesi, çizgi = ileri yönü).
+Robot marker'ı üst yüzeye **yere paralel** yapıştırılır. Robotun önü marker'ın alt kenarındaysa (şu anki robot) "Marker ters takılı" açık kalır. Önizlemede çizgi robotun önünü göstermelidir (kırmızı nokta = marker'ın sol üst köşesi).
+
+80 cm'den dik bakışta görüş ≈ 105 × 59 cm: 1 m ancak sığar. Rahat ölçüm için aynı ID'yi ≥ 3 cm basıp (kenarı uygulamaya girin) kamerayı 1 m'ye çıkarın ya da gidiş yönüne ~25° eğin (bkz. `uygulama.md` 6.2).

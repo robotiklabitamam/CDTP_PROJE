@@ -45,6 +45,15 @@ abstract final class CalibrationStore {
     }
   }
 
+  static Future<void> clear() async {
+    try {
+      final p = await SharedPreferences.getInstance();
+      for (final k in ['fxPerWidth', 'distanceCm', 'sidePx', 'imageWidth', 'imageHeight', 'at']) {
+        await p.remove('$_prefix$k');
+      }
+    } catch (_) {}
+  }
+
   static Future<void> save(CameraCalibration c) async {
     final p = await SharedPreferences.getInstance();
     await p.setDouble('${_prefix}fxPerWidth', c.fxPerWidth);

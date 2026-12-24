@@ -50,6 +50,7 @@ class CommandLogEntry {
     this.writeLatency,
     this.gloveLatencyMs,
     this.error,
+    this.ignored = false,
   });
 
   /// Telefonun monotonik saatine göre an.
@@ -65,6 +66,9 @@ class CommandLogEntry {
   final Duration? writeLatency;
   final int? gloveLatencyMs;
   final String? error;
+
+  /// Süren hareket nedeniyle hiç gönderilmedi (peş peşe dokunma); günlüğe girmez.
+  final bool ignored;
 
   String get label => command?.label ?? '0x${cmdCode.toRadixString(16).padLeft(2, '0')}';
 
@@ -179,6 +183,14 @@ abstract class RobotLink extends ChangeNotifier {
     notifyListeners();
   }
 
+  // --- Tek komut = tek hareket ---
+  RobotCommand? _motion;
+  Duration _motionUntil = Duration.zero;
+
+  /// Telefondan gönderilmiş ve robotun hâlâ yaptığı varsayılan hareket.
+  /// Bitmeden ikinci hareket komutu gönderilmez; DUR ve KAPAT her zaman gider.
+  RobotCommand? get activeMotion => _motion != null && now < _motionUntil ? _motion : null;
+
   /// Test kipinde telefondan komut gönderildi mi (rapora yazılır).
   bool manualCommandUsed = false;
 
@@ -246,13 +258,39 @@ abstract class RobotLink extends ChangeNotifier {
       await doDisconnect();
     } catch (_) {}
     _device = null;
+    _motion = null;
     _telemetry = null;
     _lastPacketAt = null;
     _setStatus(LinkStatus.idle);
   }
 
   /// Komut gönderir ve günlüğe yazar. Gönderilemezse hata mesajlı kayıt döner.
+  ///
+  /// Robot tek hareket komutuyla ölçülü hareketin tamamını yapar. Hareket
+  /// sürerken gelen ikinci bir hareket komutu (basılı tutma, peş peşe dokunma)
+  /// gönderilmez ve [CommandLogEntry.ignored] döner.
   Future<CommandLogEntry> send(RobotCommand cmd) => _send(cmd, auto: false);
+
+  /// Komutu gönderir ve robotun cevabını (`CMD_EVENT` durumu) bekler.
+  /// [timeout] içinde cevap gelmezse durum null döner.
+  Future<(CommandLogEntry, CommandStatus?)> sendAndConfirm(
+    RobotCommand cmd, {
+    Duration timeout = const Duration(seconds: 2),
+  }) async {
+    final done = Completer<CommandStatus?>();
+    final sub = cmdEvents.listen((e) {
+      if (!done.isCompleted && e.event.source == CommandSource.phone && e.event.cmdCode == cmd.code) {
+        done.complete(e.event.status);
+      }
+    });
+    try {
+      final entry = await send(cmd);
+      if (entry.ignored || entry.error != null) return (entry, null);
+      return (entry, await done.future.timeout(timeout, onTimeout: () => null));
+    } finally {
+      unawaited(sub.cancel());
+    }
+  }
 
   /// Test motorunun otomatik sürüşü (Ö1.2/Ö1.3) için: test kipinde de
   /// gönderilir ve elle komut sayılmaz.
@@ -262,17 +300,35 @@ abstract class RobotLink extends ChangeNotifier {
     final start = now;
     String? err;
     Duration? latency;
+    if (cmd.isMotion && !auto && activeMotion != null) {
+      return CommandLogEntry(
+        at: start,
+        command: cmd,
+        cmdCode: cmd.code,
+        source: CommandSource.phone,
+        error: '${_motion!.label} hareketi sürüyor',
+        ignored: true,
+      );
+    }
     if (_testMode && !auto && !allowedInTest(cmd)) {
       err = 'Test sırasında yalnızca DUR ve KAPAT gönderilebilir';
     } else if (!canSend) {
       err = 'Robota bağlı değil';
     } else {
+      // Kilit yazmadan önce konur: yazma onayı beklenirken gelen ikinci dokunuş da gitmez.
+      if (cmd.isMotion) {
+        _motion = cmd;
+        _motionUntil = start + cmd.motionTime;
+        notifyListeners();
+      }
       try {
         await doWrite(cmd.encode());
         latency = now - start;
+        if (!cmd.isMotion) _motion = null; // DUR, KAPAT, yeniden başlatma hareketi keser
         if (_testMode && !auto) manualCommandUsed = true;
       } catch (e) {
         err = describeError(e);
+        if (cmd.isMotion) _motion = null;
       }
     }
     final entry = CommandLogEntry(
@@ -366,6 +422,11 @@ abstract class RobotLink extends ChangeNotifier {
       notifyListeners();
       return;
     }
+    // Robot hareketi yapmıyorsa (reddetti) ya da eldiven devraldıysa kilit kalkar.
+    if (ev.source == CommandSource.glove ||
+        (ev.cmdCode == _motion?.code && ev.status != CommandStatus.applied)) {
+      _motion = null;
+    }
     _cmdEvents.add((at: now, event: ev));
     // Telefondan gönderilen ve henüz olayı gelmemiş en yeni aynı komutu eşle.
     if (ev.source == CommandSource.phone) {
@@ -453,6 +514,7 @@ abstract class RobotLink extends ChangeNotifier {
   }
 
   void _markDisconnected() {
+    _motion = null; // bağlantı kopunca robot telefonun hareketini kendisi iptal eder (3.4)
     if (_status != LinkStatus.disconnected) {
       outages.add((start: now, length: null));
     }

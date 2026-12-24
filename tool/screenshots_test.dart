@@ -81,6 +81,8 @@ void main() {
     await shoot(tester, '1_kontrol_tarama');
     await tester.tap(find.text('Bağlan'));
     await tester.pump(const Duration(milliseconds: 500));
+    await tester.tap(find.text('Robotu Aç'));
+    await tester.pump(const Duration(milliseconds: 1300));
     for (final c in ['İLERİ', 'SOL', 'DUR']) {
       await tester.tap(find.text(c));
       await tester.pump(const Duration(milliseconds: 200));

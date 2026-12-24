@@ -5,8 +5,8 @@ import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  FakeRobotLink scanAndConnect(FakeAsync async) {
-    final link = FakeRobotLink();
+  FakeRobotLink scanAndConnect(FakeAsync async, {bool poweredOn = true}) {
+    final link = FakeRobotLink(poweredOn: poweredOn);
     link.startScan();
     async.elapse(const Duration(seconds: 2));
     expect(link.scanning, isFalse);
@@ -90,12 +90,106 @@ void main() {
       link.send(RobotCommand.forward);
       async.elapse(const Duration(milliseconds: 200));
       expect(link.commandLog.first.status, CommandStatus.rejected);
+      expect(link.activeMotion, isNull); // reddedilen hareket düğmeleri kilitlemez
       link.send(RobotCommand.powerOn);
       async.elapse(const Duration(milliseconds: 1200));
       expect(link.motorsEnabled, isTrue);
       link.send(RobotCommand.forward);
       async.elapse(const Duration(milliseconds: 200));
       expect(link.commandLog.first.status, CommandStatus.applied);
+      link.dispose();
+    });
+  });
+
+  test('bir basış tek komut: hızlı dokunma ve süren harekette ikinci komut gönderilmez', () {
+    fakeAsync((async) {
+      final link = scanAndConnect(async);
+      final results = <CommandLogEntry>[];
+      for (var i = 0; i < 5; i++) {
+        link.send(RobotCommand.forward).then(results.add); // yazma onayı gelmeden peş peşe
+      }
+      async.elapse(const Duration(milliseconds: 300));
+      expect(results.where((e) => !e.ignored), hasLength(1));
+      expect(link.commandLog, hasLength(1));
+      for (var i = 0; i < 10; i++) {
+        link.send(i.isEven ? RobotCommand.forward : RobotCommand.left); // robot yoldayken
+        async.elapse(const Duration(milliseconds: 300));
+      }
+      expect(link.motions.map((m) => m.amount), [1.0]); // robot tek 1 m yaptı
+
+      async.elapse(RobotCommand.forward.motionTime);
+      expect(link.activeMotion, isNull);
+      link.send(RobotCommand.right);
+      async.elapse(const Duration(milliseconds: 300));
+      expect(link.motions.map((m) => m.amount), [1.0, -90.0]);
+      link.dispose();
+    });
+  });
+
+  test('DUR hareket sürerken hemen gider ve kilidi açar', () {
+    fakeAsync((async) {
+      final link = scanAndConnect(async);
+      link.send(RobotCommand.backward);
+      async.elapse(const Duration(milliseconds: 500));
+      expect(link.activeMotion, RobotCommand.backward);
+      for (var i = 0; i < 2; i++) {
+        link.send(RobotCommand.stop);
+        async.elapse(const Duration(milliseconds: 200));
+        expect(link.commandLog.first.command, RobotCommand.stop);
+        expect(link.commandLog.first.status, CommandStatus.applied);
+      }
+      expect(link.commandLog, hasLength(3)); // DUR her basışta gider
+      expect(link.activeMotion, isNull);
+      link.dispose();
+    });
+  });
+
+  test('eldiven bağlıyken: hareket reddedilir, DUR ve KAPAT çalışır; eldiven 0,5 m gider', () {
+    fakeAsync((async) {
+      final link = scanAndConnect(async)..gloveActive = true;
+      CommandStatus? status(RobotCommand c) {
+        CommandStatus? s;
+        link.sendAndConfirm(c).then((r) => s = r.$2);
+        async.elapse(const Duration(milliseconds: 300));
+        return s;
+      }
+
+      expect(status(RobotCommand.forward), CommandStatus.rejected);
+      expect(status(RobotCommand.stop), CommandStatus.applied);
+      link.simulateGloveCommand(RobotCommand.forward);
+      expect(link.motions.map((m) => m.amount), [0.5]);
+      expect(status(RobotCommand.powerOff), CommandStatus.applied);
+      link.dispose();
+    });
+  });
+
+  test('robot kapalı başlar: hareket reddedilir, AÇ\'tan sonra kabul edilir', () {
+    fakeAsync((async) {
+      final link = scanAndConnect(async, poweredOn: false);
+      expect(link.motorsEnabled, isFalse);
+      link.send(RobotCommand.forward);
+      async.elapse(const Duration(milliseconds: 300));
+      expect(link.motions, isEmpty);
+      link.send(RobotCommand.powerOn);
+      async.elapse(const Duration(milliseconds: 1200));
+      expect(link.motorsEnabled, isTrue);
+      link.send(RobotCommand.forward);
+      async.elapse(const Duration(milliseconds: 300));
+      expect(link.motions, hasLength(1));
+      link.dispose();
+    });
+  });
+
+  test('robot yatıkken AÇ reddedilir', () {
+    fakeAsync((async) {
+      final link = scanAndConnect(async)..forcedTiltDeg = 34;
+      link.send(RobotCommand.powerOff);
+      async.elapse(const Duration(milliseconds: 1200));
+      CommandStatus? s;
+      link.sendAndConfirm(RobotCommand.powerOn).then((r) => s = r.$2);
+      async.elapse(const Duration(milliseconds: 1200));
+      expect(s, CommandStatus.rejected);
+      expect(link.motorsEnabled, isFalse);
       link.dispose();
     });
   });
@@ -123,7 +217,7 @@ void main() {
       expect(link.status, LinkStatus.disconnected);
       async.elapse(const Duration(seconds: 3));
       expect(link.status, LinkStatus.connected);
-      expect(link.motorsEnabled, isTrue);
+      expect(link.motorsEnabled, isFalse); // robot kapalı başlar, AÇ ister
       link.dispose();
     });
   });

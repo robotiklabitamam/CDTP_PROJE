@@ -72,7 +72,7 @@ Evaluation evaluateStaticBalance(TestTrace trace, Duration duration) {
   criteria.add(_boxCriterion(trace, duration));
 
   return Evaluation(
-    pass: criteria.every((c) => c.pass),
+    pass: !criteria.any((c) => c.failed),
     criteria: criteria,
     measurements: {
       'baseline': baseline?.toJson(),
@@ -135,7 +135,7 @@ Evaluation evaluateLinearMove(TestTrace trace, Duration duration, {required bool
   criteria.add(_tiltCriterion(trace, Thresholds.fallTiltDeg, id: 'no_fall', label: 'Denge korundu (|eğim|)'));
 
   return Evaluation(
-    pass: criteria.every((c) => c.pass),
+    pass: !criteria.any((c) => c.failed),
     criteria: criteria,
     measurements: {
       'start': start?.toJson(),
@@ -294,7 +294,7 @@ Evaluation evaluateTiltRecovery(TestTrace trace, Duration duration) {
   criteria.add(_tiltCriterion(trace, Thresholds.fallTiltDeg, id: 'no_fall', label: 'Düşme yok (|eğim|)'));
   criteria.add(_boxCriterion(trace, duration, lenientLoss: true));
   return Evaluation(
-    pass: criteria.every((c) => c.pass),
+    pass: !criteria.any((c) => c.failed),
     criteria: criteria,
     measurements: {
       'attempts': [for (final a in attempts.values) a.toJson()],
@@ -358,15 +358,13 @@ Evaluation evaluateGloveCommand(TestTrace trace, Duration duration) {
     value: reaction == null ? null : secondsOf(reaction),
   ));
 
-  // 3. Hareket miktarı: ~0,5 m ya da ~90°.
+  // 3. Hareket miktarı: ~0,5 m ya da ~90°, robot durduktan sonra ölçülür.
   final base = command == null
       ? null
       : _medianPose(_posesIn(trace, command.t - Thresholds.commandBaselineWindow, command.t)) ??
           _lastPoseBefore(trace, command.t) ??
           _baselinePose(trace);
-  final stopWin = stop == null ? null : _afterStopWindow(stop.t);
-  final end = (stopWin == null ? null : _medianPose(_posesIn(trace, stopWin.$1, stopWin.$2))) ??
-      _medianPose(_posesIn(trace, duration - Thresholds.afterStopWindow, duration)) ??
+  final end = _medianPose(_posesIn(trace, duration - Thresholds.afterStopWindow, duration)) ??
       _lastPose(trace);
   Criterion amount;
   Object? measuredValue;
@@ -405,11 +403,14 @@ Evaluation evaluateGloveCommand(TestTrace trace, Duration duration) {
   }
   criteria.add(amount);
 
-  // 4. DUR (eldivenden) ve 2 s içinde durma.
-  final spread = stopWin == null || duration < stopWin.$2 ? null : _windowSpread(trace, stopWin.$1, stopWin.$2);
+  // 4. DUR (eldivenden) ve hareketin zamanında bitmesi.
+  final spread = _windowSpread(trace, duration - Thresholds.afterStopWindow, duration);
+  final settled = command == null || end == null ? null : _settledAt(trace, end, command.t);
+  final limit = command == null || stop == null ? null : _settleLimit(command, stop);
+  final late = settled != null && limit != null && settled > limit;
   criteria.add(Criterion(
     id: 'stop',
-    label: 'DUR komutuyla durdu',
+    label: 'DUR geldi ve robot durdu',
     measured: stop == null
         ? 'DUR gelmedi'
         : stop.source != 'glove'
@@ -418,9 +419,16 @@ Evaluation evaluateGloveCommand(TestTrace trace, Duration duration) {
                 ? 'ölçülemedi'
                 : spread.isInfinite
                     ? 'dönmeye devam etti'
-                    : 'oynama ${_f(spread * 100, 1)} cm',
-    threshold: 'eldivenden DUR, ${_f(secondsOf(Thresholds.maxReaction), 0)} s içinde durma',
-    pass: stop != null && stop.source == 'glove' && spread != null && spread <= Thresholds.stopMaxSpreadM,
+                    : late
+                        ? 'geç durdu (komuttan ${_f(secondsOf(settled - command!.t), 1)} s sonra)'
+                        : 'oynama ${_f(spread * 100, 1)} cm',
+    threshold: 'eldivenden DUR, komuttan sonra ${_f(secondsOf(Thresholds.commandMotionMax), 0)} s içinde durma',
+    pass: stop != null &&
+        stop.source == 'glove' &&
+        spread != null &&
+        spread <= Thresholds.stopMaxSpreadM &&
+        settled != null &&
+        !late,
     value: spread == null || spread.isInfinite ? null : spread,
   ));
 
@@ -429,7 +437,7 @@ Evaluation evaluateGloveCommand(TestTrace trace, Duration duration) {
   criteria.add(_boxCriterion(trace, duration));
 
   return Evaluation(
-    pass: criteria.every((c) => c.pass),
+    pass: !criteria.any((c) => c.failed),
     criteria: criteria,
     measurements: {
       'expected_command': wantLabel,
@@ -445,20 +453,45 @@ EndReason? _autoEndGloveCommand(TestTrace trace, Duration now) {
   final fail = _commonFailure(trace, now, markerLossEnds: false);
   if (fail != null) return fail;
   if (now >= Thresholds.commandTestTimeout) return EndReason.timeout;
-  final stop = _gloveCommands(trace).stop;
-  if (stop == null) return null;
-  final w = _afterStopWindow(stop.t);
-  if (now < w.$2) return null;
-  final spread = _windowSpread(trace, w.$1, w.$2);
-  if (spread != null && spread <= Thresholds.stopMaxSpreadM) return EndReason.robotStopped;
-  if (now - stop.t >= Thresholds.afterStopGiveUp) return EndReason.timeout;
-  return null;
+  final (:command, :stop) = _gloveCommands(trace);
+  if (command == null || stop == null) return null;
+  // DUR, el düzelince robot hareketini bitirmeden gelir: robotun önce yol
+  // alması (ya da dönmesi), sonra durması beklenir.
+  if (now - stop.t < Thresholds.afterStopWindow) return null;
+  final giveUp = now > _settleLimit(command, stop) + Thresholds.afterStopWindow;
+  final base = _medianPose(_posesIn(trace, command.t - Thresholds.commandBaselineWindow, command.t)) ??
+      _lastPoseBefore(trace, command.t);
+  final cur = _medianPose(_posesIn(trace, now - Thresholds.balanceMedianWindow, now));
+  final moved = base != null &&
+      cur != null &&
+      (_dist(base, cur) >= Thresholds.guidanceMovedM || _wrap(cur.yaw - base.yaw).abs() * 180 / math.pi >= 45);
+  if (moved) {
+    final spread = _windowSpread(trace, now - Thresholds.afterStopWindow, now);
+    if (spread != null && spread <= Thresholds.stopMaxSpreadM) return EndReason.robotStopped;
+  }
+  return giveUp ? EndReason.timeout : null;
 }
 
-/// DUR'dan 2 s sonra başlayan durma penceresi.
-(Duration, Duration) _afterStopWindow(Duration stopT) {
-  final lo = stopT + Thresholds.maxReaction;
-  return (lo, lo + Thresholds.afterStopWindow);
+/// Hareketin en geç bitmesi gereken an.
+Duration _settleLimit(CommandSample command, CommandSample stop) {
+  final a = command.t + Thresholds.commandMotionMax, b = stop.t + Thresholds.maxReaction;
+  return a > b ? a : b;
+}
+
+/// Robotun son konumuna yerleştiği an: bundan sonra [end]'den uzaklaşmadı
+/// (tek karelik sıçrama sayılmaz). Komuttan sonra poz yoksa null.
+Duration? _settledAt(TestTrace trace, _P end, Duration from) {
+  Duration? settled;
+  var prevAway = false;
+  for (final s in trace.poses) {
+    if (!s.hasPose || s.t <= from) continue;
+    settled ??= s.t;
+    final away = _dist(_P(s.x!, s.y!, s.yaw!), end) > Thresholds.stopMaxSpreadM ||
+        _wrap(s.yaw! - end.yaw).abs() * 180 / math.pi > Thresholds.stopMaxYawSpreadDeg;
+    if (away && prevAway) settled = s.t;
+    prevAway = away;
+  }
+  return settled;
 }
 
 String _cmdLabel(int code) => switch (code) {
@@ -599,12 +632,12 @@ Criterion _boxCriterion(TestTrace trace, Duration duration, {bool lenientLoss = 
   final box = _BoxCheck(trace);
   final base = box.baseline;
   if (base == null) {
-    return const Criterion(
+    // Kutu marker'ı zorunlu değil. Uygulama kutuyu göremiyorsa "geçti" demez.
+    return const Criterion.notMeasured(
       id: 'box_on_robot',
       label: 'Kutu robot üzerinde',
-      measured: 'kutu test başında görülmedi',
-      threshold: 'kayma ≤ 5 cm, kayıp ≤ 1 s',
-      pass: false,
+      measured: 'ölçülmedi (kutu marker\'ı yok), gözle doğrulayın',
+      threshold: 'kutu düşmemeli',
     );
   }
   var maxShift = 0.0;

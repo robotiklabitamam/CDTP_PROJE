@@ -7,11 +7,14 @@ import 'robot_link.dart';
 /// Robot ve ESP32 olmadan geliştirme için simülasyon (uygulama.md 4.2).
 ///
 /// Taramada sahte bir `CDTP-ROBOT` bulur, bağlanınca 1 Hz dummy telemetri
-/// üretir ve her komuta sahte `CMD_EVENT` döner. Değerlerin hiçbiri gerçek
-/// ölçüm değildir.
+/// üretir ve her komuta sahte `CMD_EVENT` döner. Gerçek robot gibi: bir hareket
+/// komutu tek ölçülü harekettir (telefon 1 m, eldiven 0,5 m, dönüş 90°), eldiven
+/// açıkken telefonun hareket komutları, eğim ≥ 20° iken AÇ reddedilir. Robot
+/// kapalı başlar. Değerlerin hiçbiri gerçek ölçüm değildir.
 class FakeRobotLink extends RobotLink {
-  FakeRobotLink({Random? random, this.latency = const Duration(milliseconds: 60)})
-    : _rng = random ?? Random();
+  FakeRobotLink({Random? random, this.latency = const Duration(milliseconds: 60), bool poweredOn = false})
+    : _rng = random ?? Random(),
+      _motorsEnabled = poweredOn;
 
   final Random _rng;
 
@@ -31,7 +34,40 @@ class FakeRobotLink extends RobotLink {
   int _cmdSeq = 0;
   int _batteryPct = 78;
   bool _charging = false;
-  bool _motorsEnabled = true;
+  /// Gerçek robot gibi her açılışta (ve yeniden başlatınca) kapalıdır.
+  bool _motorsEnabled;
+
+  // Süren ölçülü hareket: aynı komut tekrar gelirse robot reddeder.
+  RobotCommand? _running;
+  Duration _runningUntil = Duration.zero;
+
+  /// Eldiven açıkmış gibi: telefondan yalnız DUR ve güç komutları kabul edilir.
+  bool gloveActive = false;
+
+  /// Verilirse telemetri eğimi buna sabitlenir (°), örn. yatık robot.
+  double? forcedTiltDeg;
+
+  /// Robotun başladığı ölçülü hareketler (en yeni sonda): metre ya da derece, işaretli.
+  final List<({RobotCommand command, double amount})> motions = [];
+
+  static const phoneStepM = 1.0;
+  static const gloveStepM = 0.5;
+  static const turnDeg = 90.0;
+  static const powerOnMaxTiltDeg = 20.0;
+
+  void _startMotion(RobotCommand c, double stepM) {
+    _running = c;
+    _runningUntil = now + Duration(milliseconds: c == RobotCommand.left || c == RobotCommand.right ? 3500 : (stepM * 5500).round());
+    motions.add((
+        command: c,
+        amount: switch (c) {
+          RobotCommand.forward => stepM,
+          RobotCommand.backward => -stepM,
+          RobotCommand.left => turnDeg,
+          _ => -turnDeg,
+        },
+      ));
+  }
 
   @override
   bool get canSend => _linked;
@@ -80,12 +116,19 @@ class FakeRobotLink extends RobotLink {
       if (!_linked) return;
       final status = switch (cmd) {
         null => CommandStatus.invalid,
-        final c when c.isMotion && !_motorsEnabled => CommandStatus.rejected,
+        final c when c.isMotion && (!_motorsEnabled || gloveActive) => CommandStatus.rejected,
+        final c when c.isMotion && c == _running && now < _runningUntil => CommandStatus.rejected,
+        RobotCommand.powerOn when (forcedTiltDeg ?? 0).abs() >= powerOnMaxTiltDeg => CommandStatus.rejected,
         _ => CommandStatus.applied,
       };
       if (status == CommandStatus.applied) {
         if (cmd == RobotCommand.powerOff) _motorsEnabled = false;
         if (cmd == RobotCommand.powerOn) _motorsEnabled = true;
+        if (cmd!.isMotion) {
+          _startMotion(cmd, phoneStepM);
+        } else {
+          _running = null;
+        }
       }
       onCmdEventBytes(CmdEventPacket(
         cmdSeq: _cmdSeq = (_cmdSeq + 1) & 0xFF,
@@ -99,11 +142,11 @@ class FakeRobotLink extends RobotLink {
     });
   }
 
-  /// ESP32 yeniden başlıyormuş gibi: bağlantı düşer, robot açık olarak döner.
+  /// ESP32 yeniden başlıyormuş gibi: bağlantı düşer, robot kapalı olarak döner.
   void _simulateRestart() {
     _linked = false;
     _telemetryTimer?.cancel();
-    _motorsEnabled = true;
+    _motorsEnabled = false;
     onLinkLost('Robot yeniden başlatılıyor…');
   }
 
@@ -117,7 +160,7 @@ class FakeRobotLink extends RobotLink {
     if (_rng.nextInt(8) == 0) {
       _batteryPct = (_batteryPct + (_charging ? 1 : -1)).clamp(0, 100);
     }
-    final tilt = 3 * sin(t / 4) + (_rng.nextDouble() - 0.5) * 0.6;
+    final tilt = forcedTiltDeg ?? 3 * sin(t / 4) + (_rng.nextDouble() - 0.5) * 0.6;
     onTelemetryBytes(TelemetryPacket(
       version: protocolVersion,
       seq: _seq,
@@ -133,6 +176,7 @@ class FakeRobotLink extends RobotLink {
 
   /// Eldivenden komut gelmiş gibi davranır (firmware'deki `g0`…`g4`).
   void simulateGloveCommand(RobotCommand cmd, {int latencyMs = 140}) {
+    if (cmd.isMotion) _startMotion(cmd, gloveStepM);
     onCmdEventBytes(CmdEventPacket(
       cmdSeq: _cmdSeq = (_cmdSeq + 1) & 0xFF,
       cmdCode: cmd.code,

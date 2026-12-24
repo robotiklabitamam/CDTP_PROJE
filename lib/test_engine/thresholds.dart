@@ -79,17 +79,23 @@ abstract final class Thresholds {
 
   // ---------------------------------- Ö1.2 / Ö1.3: uygulamanın otomatik sürüşü
 
+  // Uygulama tek İLERİ/GERİ gönderir; 1 m'yi robot kendi enkoderiyle ölçüp durur.
+  // DUR yalnız güvenlik için gönderilir.
+
   /// Test başladıktan bu kadar sonra (başlangıç konumu ölçülünce) komut gönderilir.
   static const autoDriveDelay = Duration(seconds: 2);
 
-  /// Başlangıç yönü boyunca bu kadar gidilince DUR gönderilir (frenleme payı bırakılır, m).
-  static const autoDriveTargetM = 0.95;
+  /// Robot kendisi durmayıp bu yolu aşarsa DUR gönderilir (m).
+  static const autoDriveRunawayM = 1.30;
 
   /// Komuttan sonra bu sürede hareket başlamazsa DUR gönderilip test biter.
   static const autoDriveNoMotion = Duration(seconds: 4);
 
-  /// Hedefe bu sürede varılamazsa DUR gönderilir.
+  /// Robot bu sürede hareketini bitirmemişse DUR gönderilir.
   static const autoDriveMaxTime = Duration(seconds: 15);
+
+  /// Güvenlik DUR'undan sonra durduğu ölçülemezse (ör. marker kayıp) test biter.
+  static const autoDriveGiveUp = Duration(seconds: 6);
 
   // ------------------------------------------------ Ö1.4: ±10° toparlanma
 
@@ -109,19 +115,22 @@ abstract final class Thresholds {
 
   // ------------------------------------------------- Ö2: eldiven komutları
 
-  /// İleri/geri komutunda "yaklaşık 0,5 m" (Ö1'deki 1 m ± %20 ile aynı oran).
+  /// Eldivenle ileri/geri: [ŞARTNAME] "yaklaşık 0,5 m". Şartname tolerans vermez;
+  /// Ö1'deki 1 m ± %20 (0,8–1,2 m) oranı bizim seçimimizdir.
   static const commandMinDistanceM = 0.40;
   static const commandMaxDistanceM = 0.60;
 
-  /// Dönüş komutunda "yaklaşık 90°" (± %20).
-  static const commandMinTurnDeg = 72.0;
-  static const commandMaxTurnDeg = 108.0;
+  /// Dönüş komutunda [ŞARTNAME] "yaklaşık 90°"; ± 15° bizim seçimimizdir.
+  static const commandMinTurnDeg = 75.0;
+  static const commandMaxTurnDeg = 105.0;
 
-  /// DUR'dan [maxReaction] sonra robot bu süre boyunca hareketsiz olmalı.
+  /// Hareketin bittiği: robot bu süre boyunca hareketsiz.
   static const afterStopWindow = Duration(seconds: 1);
 
-  /// DUR geldikten sonra robot durmazsa test bu kadar sonra biter.
-  static const afterStopGiveUp = Duration(seconds: 6);
+  /// Ölçülü hareket komuttan en geç bu kadar sonra bitmiş olmalı. El düzelince
+  /// (DUR) robot hareketi kesmez, mesafeyi tamamlayıp kendisi durur; bu yüzden
+  /// durma süresi DUR'dan değil komuttan sayılır (DUR daha geç gelirse DUR + 2 s).
+  static const commandMotionMax = Duration(seconds: 10);
 
   static const commandTestTimeout = Duration(seconds: 60);
 
@@ -152,7 +161,7 @@ abstract final class Thresholds {
         'guidance_moved_m': guidanceMovedM,
         'guidance_timeout_s': _s(guidanceTimeout),
         'auto_drive_delay_s': _s(autoDriveDelay),
-        'auto_drive_target_m': autoDriveTargetM,
+        'auto_drive_runaway_m': autoDriveRunawayM,
         'auto_drive_no_motion_s': _s(autoDriveNoMotion),
         'auto_drive_max_time_s': _s(autoDriveMaxTime),
         'tilt_start_deg': tiltStartDeg,
@@ -165,7 +174,7 @@ abstract final class Thresholds {
         'command_min_turn_deg': commandMinTurnDeg,
         'command_max_turn_deg': commandMaxTurnDeg,
         'after_stop_window_s': _s(afterStopWindow),
-        'after_stop_give_up_s': _s(afterStopGiveUp),
+        'command_motion_max_s': _s(commandMotionMax),
         'command_test_timeout_s': _s(commandTestTimeout),
       };
 

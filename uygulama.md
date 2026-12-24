@@ -80,10 +80,20 @@ Tüm çok baytlı alanlar **little-endian**'dır. Paketler varsayılan MTU'ya (2
 | `0x02` | GERİ |
 | `0x03` | SOLA DÖN |
 | `0x04` | SAĞA DÖN |
-| `0x10` | KAPAT: motorlar ve denge devre dışı. ESP32 ve BLE açık kalır, telemetri sürer. Kapalıyken hareket komutları `status=rejected` olur |
-| `0x11` | AÇ: motorlar ve denge yeniden devrede. Açılışta robot açıktır |
+| `0x10` | KAPAT: motorlar ve denge devre dışı (dengedeki robot devrilir, tutulmalı). ESP32 ve BLE açık kalır, telemetri sürer. Kapalıyken hareket komutları `status=rejected` olur |
+| `0x11` | AÇ: motorlar ve denge devrede. **Robot her açılışta ve YENİDEN BAŞLAT'tan sonra kapalıdır** (`motors_enabled=0`); dik tutulup AÇ gönderilir. \|eğim\| 20°'yi aşıyorsa ya da IMU okunamıyorsa `status=rejected` |
 | `0x12` | YENİDEN BAŞLAT: `ble_link` önce DUR uygular, `CMD_EVENT` gönderir, ~300 ms sonra `ESP.restart()`. Karttaki BOOT/EN tuşuna basmanın yerine geçer |
 
+- **Ölçülü hareket:** Bir hareket komutu tek ve ölçülü bir harekettir; robot mesafeyi kendisi ölçer ve sonunda kendisi durur. Komut tekrarlanmaz (burst yok).
+
+  | Kaynak | İLERİ / GERİ | SOLA / SAĞA |
+  |---|---|---|
+  | Telefon | ~1 m (kabul 0,8–1,2 m) | ~90° (kabul 75–105°) |
+  | Eldiven | ~0,5 m (kabul 0,4–0,6 m) | ~90° (kabul 75–105°) |
+
+  Şartname yalnızca "yaklaşık 0,5 m" ve "yaklaşık 90°" der; 0,4–0,6 m (1 m ± %20 ile aynı oran) ve 75–105° toleransları **bizim seçimimizdir**.
+- `rejected` nedenleri: robot kapalı, eldiven bağlı (telefonun hareket komutları alınmaz), aynı hareket zaten sürüyor, AÇ'ta robot yatık. Telefondan DUR ve KAPAT eldiven bağlıyken de çalışır.
+- Eldivende el düzelince DUR olayı gelir, ama süren ölçülü hareketi kesmez. Telefonun DUR'u hareketi hemen keser.
 - Güç durumu telemetrideki `motors_enabled` bitinden (3.1) okunur. Uygulama durumu tahmin etmez.
 - `0x10`–`0x12` yalnızca telefondan gelir; eldiven bu kodları kullanmaz.
 - Bu tablonun dışındaki değerler ESP32 tarafında yok sayılır ve `CMD_EVENT` ile `status=invalid` bildirilir.
@@ -125,7 +135,7 @@ ESP32 **hangi kaynaktan gelirse gelsin** (telefon ya da eldiven) bir komutu işl
 | Sekme | İçerik |
 |---|---|
 | **1. Kontrol** | BLE cihaz tarama ve bağlantı. Büyük 5 komut butonu: yön tuşları ve ortada DUR. Son komut olayları listesi (kaynak, gecikme). |
-| **2. Test** | Görev seçimi, kamera önizleme, canlı hareket/yön tespiti, süre sayacı, Testi Başlat/Bitir, sonuç ekranı. |
+| **2. Test** | Görev seçimi, ArUco ayarları (marker ID, kenar, kamera yüksekliği, 180° düzeltme), kamera önizleme, canlı hareket/yön tespiti, süre sayacı, Testi Başlat/Bitir, sonuç ekranı. |
 | **3. Kayıtlar** | Geçmiş testlerin listesi, video oynatma, ölçülen değerler, geçti/kaldı sonucu, bütünlük doğrulaması. |
 
 ### 4.2 Katmanlar
@@ -149,6 +159,7 @@ lib/
 
 - Kontrol sekmesindeki butonlar **geliştirme ve deneme** amaçlıdır.
 - **Test kipi:** Test sekmesinde test aktifken Kontrol sekmesindeki hareket butonları **devre dışı** kalır. Yalnızca DUR ve Robotu Kapat (acil durum) aktif kalır; Aç ve Yeniden Başlat devre dışıdır.
+- **Yön butonları:** Bir basış = bir komut. Robot hareketi yaparken (ileri/geri 7 s, dönüş 5 s) ve robot kapalıyken yön butonları kilitlidir; basılı tutma ve hızlı dokunma komutu tekrarlamaz. DUR her zaman, parmak değer değmez gider.
 - **Robot Gücü kartı:** Kontrol sekmesinde "Robotu Aç / Robotu Kapat" düğmesi ve onaylı "Yeniden Başlat" düğmesi bulunur (3.2, `0x10`–`0x12`). Durum rozeti telemetrideki `motors_enabled` bitini gösterir.
 - **Kayda yansıma:** Test sırasında telefondan bir komut gönderilirse bu durum rapora `manual_command_used: true` olarak yazılır.
 
@@ -173,7 +184,7 @@ Bütün zaman damgaları telefonun **monotonik** saatinden alınır (`Stopwatch`
 2. **Ön kontrol:** Test başlamadan şu koşullar sağlanmalı:
    - BLE bağlı ve son 2 s içinde telemetri gelmiş.
    - Kamera açık ve robot marker'ı görüntüde.
-   - Kalibrasyon yapılmış (bkz. 6.2).
+   - Robot açık (`motors_enabled`). Kalibrasyon ve kutu marker'ı şart değildir (bkz. 6.2, 7).
    Eksik olan her koşul ekranda listelenir ve "Testi Başlat" butonu pasif kalır.
 3. **Testi Başlat:**
    - `t0` zaman damgası alınır.
@@ -200,15 +211,20 @@ Bütün zaman damgaları telefonun **monotonik** saatinden alınır (`Stopwatch`
 ### 6.1 Yaklaşım: ArUco marker ile poz izleme
 
 - **Neden ArUco:** Şartname görüntü işleme yöntemini ekibe bırakıyor. ArUco hem **konum** hem **yön (yaw)** verdiği ve bilinen boyutu sayesinde **metre cinsinden mesafe** hesaplanabildiği için seçildi.
-- **Robot marker'ı:** Robotun üst yüzeyinde, yere paralel duran bir marker. Ayar: `DICT_4X4_50`, ID `0`, kenar boyu **1 cm** (siyah çerçeve dahil; çevresinde en az 1 hücre ≈ 2 mm beyaz boşluk bırakılmalı). Marker'ın üst kenarı robotun önüne bakar.
-- **Yük marker'ı:** İlaç kutusunun üstünde ikinci bir marker (ID `1`, 1 cm).
+- **Robot marker'ı:** Robotun üst yüzeyinde, yere paralel duran **tek** marker yeterlidir. `DICT_4X4_50`; ID'si uygulamada elle girilir (0–49, varsayılan `0`) ve yalnız o ID izlenir. Kenar boyu da girilir (varsayılan 1 cm, siyah çerçeve dahil; çevresinde en az 1 hücre beyaz boşluk).
+- **Marker yönü:** Robotun önü ile arkası değiştiği için marker şu an ters takılıdır: "Marker ters takılı (180° düzelt)" varsayılan olarak açıktır. Marker'ın üst kenarı robotun önüne bakacak şekilde takılırsa kapatılır. Önizlemedeki çizgi robotun önünü göstermelidir.
+- **Yük marker'ı (isteğe bağlı):** İlaç kutusunun üstünde ID `1`. Varsayılan olarak izlenmez.
 - **Şarj istasyonu marker'ı:** ID `2`, 1 cm. Sabit durduğu için zemin düzlemi / z ekseni (derinlik) hatası için çapa olarak kullanılacak (henüz bağlanmadı). Kutunun düşüp düşmediği bu marker ile tespit edilir (bkz. 7. bölüm).
-- **Telefon konumu:** Tripod üzerinde, yerden yaklaşık 1–1,5 m yükseklikte, test alanına 30–45° aşağı bakacak şekilde. Bu açı üst yüzeydeki marker'ı dönüşler sırasında da görünür tutar. **[ŞARTNAME]** Telefon test boyunca sabit kalır.
+- **Telefon konumu:** Tripod üzerinde, yerden ~80 cm yükseklikte (ayarlanabilir), aşağı bakacak ve uzun kenarı robotun gidiş yönünde olacak şekilde. **[ŞARTNAME]** Telefon test boyunca sabit kalır.
 - **Kütüphane:** Native bağımlılık riskini (iOS CI derlemesi, uygulama boyutu) önlemek için `opencv_dart` yerine **saf Dart** ArUco tespiti yazıldı (`lib/vision/aruco_detector.dart`). Köşe doğruluğu OpenCV 4.6 ile karşılaştırıldı (sentetik görüntülerde ort. ~1,4 px; OpenCV ~1,4 px).
 
-### 6.2 Kalibrasyon (her kurulumda bir kez)
+### 6.2 Kalibrasyon (isteğe bağlı) ve menzil
 
-- **Odak uzaklığı (`fx`):** Robot marker'ı telefondan **bilinen bir mesafeye** (örneğin 1,00 m) konur, uygulama `fx = s_px · Z / S` formülüyle hesaplar (`s_px`: marker'ın görüntüdeki kenar uzunluğu, `Z`: mesafe, `S`: gerçek kenar boyu). Hesaplanan `cx, cy` görüntü merkezi kabul edilir.
+- **Kalibrasyonsuz ölçüm:** Odak uzaklığı için iPhone ana kamera varsayılanı (`fx / uzun kenar = 0,76`) kullanılır. Kamera yüksekliği (varsayılan 80 cm) zemin düzlemi kestiriminde gevşek bir ön bilgidir; ölçek marker'ın gerçek kenarından gelir. Bu yüzden marker kenarı doğru girilmelidir.
+- **Sentetik doğrulama** (`test/vision/uncalibrated_test.dart`; 1 cm marker, ters takılı, bulanıklık ve gürültü, odak uzaklığı ve yükseklik ±%10 yanlış): 0,98 m'lik yol 0,98–0,99 m, 90° dönüş ≤ 2,5° hatayla ölçülür. Gerçek telefonda henüz doğrulanmadı.
+- **Kadraj:** Tam aşağı bakan kamera 80 cm'den ≈ 105 × 59 cm görür: 1 m'lik yol ancak sığar, 1,2 m sığmaz. 1 cm marker ≈ 18 px'tir; okuma sınırı ~15 px olduğundan (≈ 1 m uzaklık) kamera yükseltilir ya da çok eğilirse okunmaz. Rahat çalışma için aynı ID **≥ 3 cm** basılıp kenarı uygulamaya girilmeli ve kamera ~25° eğilmeli ya da 1 m'ye çıkarılmalıdır (görüş ≥ 1,2 m).
+
+- **Elle kalibrasyon (`fx`, isteğe bağlı):** Robot marker'ı telefondan **bilinen bir mesafeye** (örneğin 1,00 m) konur, uygulama `fx = s_px · Z / S` formülüyle hesaplar (`s_px`: marker'ın görüntüdeki kenar uzunluğu, `Z`: mesafe, `S`: gerçek kenar boyu). Hesaplanan `cx, cy` görüntü merkezi kabul edilir.
 - **Menzil (1 cm marker):** Kamera 1920×1080 çeker; 1 cm marker'ın okunması için görüntüde kenarı ≈ 15 px olmalı. Bu, telefon ~0,8 m yükseklikte ve 45–55° aşağı bakarken robotun kameraya ~0,8–1 m'den yakın olması demektir. Marker kenarlarının yeri gri tonlardan alt piksel hassasiyetle bulunur (piksel ölçekli kontur 1 cm'de boyu ~%6 yanlış verirdi).
 - **Zemin düzlemi:** Küçük marker'ın tek karedeki eğim kestirimi çok gürültülü olduğu (±30°) için düzlem son ~90 karenin birlikte çözümüyle bulunur (köşeler doğru düzleme indirilince 1 cm'lik kare vermeli). Robotun x, y ve yön açısı bu düzlemde ölçülür. Telefon yerinden oynarsa Debug'daki **Sıfırla** ile yeniden kestirilir.
 - **Karar hızı:** Robot ve eldiven 1 Hz komut aldığı için hareket kararı da **1 Hz**'de verilir: ~1 s önceki ve son 0,4 s'lik pencerelerin medyan pozları karşılaştırılır.
@@ -253,7 +269,7 @@ Görevler şartname 5.2'deki tablodan alınmıştır. Değerlendiriciler **saf D
 | **Şarj Etme** | C | Robot durduktan sonra (kamera ile hareket bitişi) `charging` biti **≤ 5 s** içinde 1 olur. Bunu destekleyen sinyaller: eğim stabil (yerleşme), son konum kalibrasyonda işaretlenen istasyon bölgesinde. | `charging = 1` olduğunda, ya da durduktan 5 s sonra hâlâ 0 ise **KALDI** |
 | **Bütünleşik Görev** | E | Başlangıçta ≥ 5 s denge → komutlarla hareket → hedefte ≥ 5 s bekleme → istasyona yönelme → `charging = 1`. Görev boyunca kutu robot üzerinde. | `charging = 1` olunca, ya da zaman aşımında (varsayılan 180 s, ayarlanabilir) |
 
-**Kutu durumu:** Kutu marker'ı ile robot marker'ı arasındaki göreli konum test başında kaydedilir. Test sırasında bu konum 5 cm'den fazla değişirse ya da kutu marker'ı 1 s'den uzun süre görünmezken robot marker'ı görünüyorsa "kutu düştü" kabul edilir ve sonuç **KALDI** olur.
+**Kutu durumu (yalnızca "Kutu marker'ını da izle" açıksa):** Kutu marker'ı ile robot marker'ı arasındaki göreli konum test başında kaydedilir. Test sırasında bu konum 5 cm'den fazla değişirse ya da kutu marker'ı 1 s'den uzun süre görünmezken robot marker'ı görünüyorsa "kutu düştü" kabul edilir ve sonuç **KALDI** olur. Kutu marker'ı izlenmiyorsa kriter **"ölçülmedi"** yazılır (`pass: null`): geçti sayılmaz, sonucu da engellemez; kutunun düşmediği gözle doğrulanır (şartname: kutu düşerse alt test başarısızdır).
 
 **Şarj istasyonu bölgesi:** Kalibrasyonda istasyonun konumu bir kez işaretlenir (robot istasyondayken "İstasyonu kaydet"). Şarj Etme ve Bütünleşik Görev'deki "son konum" kontrolü bu bölgeye göre yapılır.
 

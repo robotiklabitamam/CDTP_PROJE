@@ -21,7 +21,7 @@ class SyntheticScene {
     this.tiltDeg = 50,
     this.markerSize = VisionConfig.markerSizeM,
     this.floor = 120,
-  });
+  }) : _cx = width / 2;
 
   final int width;
   final int height;
@@ -30,6 +30,7 @@ class SyntheticScene {
   final double tiltDeg;
   final double markerSize;
   final int floor;
+  final double _cx;
 
   double get _sa => math.sin(tiltDeg * math.pi / 180);
   double get _ca => math.cos(tiltDeg * math.pi / 180);
@@ -41,7 +42,7 @@ class SyntheticScene {
     final cx = px;
     final cy = -_sa * py - _ca * pz;
     final cz = _ca * py - _sa * pz;
-    return Pt(width / 2 + f * cx / cz, height / 2 + f * cy / cz);
+    return Pt(_cx + f * cx / cz, height / 2 + f * cy / cz);
   }
 
   /// Marker'ın (yükseklik [z], merkez (x, y), yönelim [headingDeg], + = sola)
@@ -57,6 +58,76 @@ class SyntheticScene {
     final th = headingDeg * math.pi / 180;
     final c = math.cos(th), sn = math.sin(th);
     return project(x + lx * c - ly * sn, y + lx * sn + ly * c, z);
+  }
+
+  /// Marker'ı, görüntünün yalnız [columns] sütunluk (tam yükseklikte) bir
+  /// şeridinde render edip tespit eder ve köşeleri tam görüntü koordinatına
+  /// taşır. Uzun kenar korunduğu için tespit eşikleri tam kareyle aynıdır,
+  /// işlem ise çok daha hızlıdır. [blur]: Gauss bulanıklığı (px).
+  /// Marker kadraja tam sığmıyorsa boş liste.
+  List<DetectedMarker> detectStrip(
+    ArucoDetector detector, {
+    required int id,
+    required double x,
+    required double y,
+    double z = 0,
+    double headingDeg = 0,
+    double blur = 1.0,
+    double noise = 4,
+    required math.Random rng,
+    int columns = 240,
+  }) {
+    final c = markerCorners(x, y, z, headingDeg);
+    if (c.any((p) => p.x < 3 || p.y < 3 || p.x > width - 4 || p.y > height - 4)) return const [];
+    final cx = (c[0].x + c[2].x) / 2;
+    final x0 = (cx - columns / 2).round().clamp(0, width - columns);
+    final strip = SyntheticScene._strip(this, columns, x0);
+    var img = strip.render(id: id, x: x, y: y, z: z, headingDeg: headingDeg);
+    img = _blur(img, blur, c.map((p) => p.y).reduce(math.min).floor() - 40, c.map((p) => p.y).reduce(math.max).ceil() + 40);
+    for (var i = 0; i < img.data.length; i++) {
+      img.data[i] = (img.data[i] + (rng.nextDouble() - 0.5) * 2 * noise).round().clamp(0, 255);
+    }
+    return [
+      for (final m in detector.detect(img)) DetectedMarker(m.id, [for (final p in m.corners) Pt(p.x + x0, p.y)]),
+    ];
+  }
+
+  SyntheticScene._strip(SyntheticScene s, this.width, int x0)
+    : height = s.height,
+      f = s.f,
+      cameraHeight = s.cameraHeight,
+      tiltDeg = s.tiltDeg,
+      markerSize = s.markerSize,
+      floor = s.floor,
+      _cx = s._cx - x0;
+
+  static GrayImage _blur(GrayImage g, double sigma, int y0, int y1) {
+    if (sigma <= 0) return g;
+    final r = (3 * sigma).ceil();
+    final k = [for (var i = -r; i <= r; i++) math.exp(-i * i / (2 * sigma * sigma))];
+    final sum = k.reduce((a, b) => a + b);
+    final w = g.width, h = g.height;
+    final lo = math.max(0, y0 - r), hi = math.min(h, y1 + r);
+    final tmp = Float64List(w * h);
+    for (var y = lo; y < hi; y++) {
+      for (var x = 0; x < w; x++) {
+        var a = 0.0;
+        for (var i = -r; i <= r; i++) {
+          a += k[i + r] * g.data[y * w + (x + i).clamp(0, w - 1)];
+        }
+        tmp[y * w + x] = a / sum;
+      }
+    }
+    for (var y = math.max(0, y0); y < math.min(h, y1); y++) {
+      for (var x = 0; x < w; x++) {
+        var a = 0.0;
+        for (var i = -r; i <= r; i++) {
+          a += k[i + r] * tmp[(y + i).clamp(lo, hi - 1) * w + x];
+        }
+        g.data[y * w + x] = (a / sum).round();
+      }
+    }
+    return g;
   }
 
   /// Marker'ı render eder (2x2 alt örnekleme, isteğe bağlı gürültü).
@@ -90,7 +161,7 @@ class SyntheticScene {
       for (var u = x0; u <= x1; u++) {
         var acc = 0.0;
         for (final (su, sv) in const [(0.25, 0.25), (0.75, 0.25), (0.25, 0.75), (0.75, 0.75)]) {
-          final dx = (u + su - 0.5 - width / 2) / f, dy = (v + sv - 0.5 - height / 2) / f;
+          final dx = (u + su - 0.5 - _cx) / f, dy = (v + sv - 0.5 - height / 2) / f;
           // Işın yönü (dünyada) = dx*xw + dy*yw + zw
           final rx = dx, ry = -_sa * dy + _ca, rz = -_ca * dy - _sa;
           if (rz >= 0) {

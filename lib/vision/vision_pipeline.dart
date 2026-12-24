@@ -13,6 +13,7 @@ import 'marker_pose.dart';
 import 'motion_analyzer.dart';
 import 'robot_tracker.dart';
 import 'vision_config.dart';
+import 'vision_settings.dart';
 import 'vision_worker.dart';
 
 /// İşlenen bir karenin test motoru için özeti (zaman: [VisionPipeline.now]).
@@ -23,6 +24,8 @@ class FrameObservation {
     this.ground,
     required this.boxVisible,
     this.boxRel,
+    this.marker,
+    this.intrinsics,
   });
 
   final Duration t;
@@ -30,6 +33,10 @@ class FrameObservation {
   final GroundPose? ground;
   final bool boxVisible;
   final ({double x, double y})? boxRel;
+
+  /// Ham köşeler: zemin düzlemi yenilenince poz yeniden hesaplanabilsin diye.
+  final DetectedMarker? marker;
+  final CameraIntrinsics? intrinsics;
 }
 
 /// Kamera karelerini alır, isolate'te ArUco tespiti yapar, robotu izler ve
@@ -65,7 +72,7 @@ class VisionPipeline extends ChangeNotifier {
   /// Testlerde kamera olmadan kare gözlemi üretmek için.
   @visibleForTesting
   void debugAddFrame(FrameObservation o) {
-    lastSeen[VisionConfig.robotId] = o.t;
+    if (o.robotVisible) lastSeen[settings.robotId] = o.t;
     if (o.boxVisible) lastSeen[VisionConfig.boxId] = o.t;
     _frames.add(o);
   }
@@ -93,7 +100,44 @@ class VisionPipeline extends ChangeNotifier {
     return null;
   }
 
+  VisionSettings get settings => tracker.settings;
+
+  /// Robot marker'ı şu anda görünüyor mu.
+  bool get robotVisible => isVisible(settings.robotId);
+
+  /// ArUco ayarlarını uygular ve telefona kaydeder. Başarılıysa null.
+  Future<String?> updateSettings(VisionSettings s) async {
+    _applySettings(s);
+    try {
+      await VisionSettingsStore.save(s);
+    } catch (e) {
+      return 'Ayar uygulandı ama kaydedilemedi: $e';
+    }
+    return null;
+  }
+
+  void _applySettings(VisionSettings s) {
+    tracker.settings = s;
+    markers = const [];
+    lastSeen.clear();
+    _robotSides.clear();
+    decision = MotionDecision.initial;
+    history.clear();
+    notifyListeners();
+  }
+
+  /// Kalibrasyonu silip iPhone varsayılanına döner.
+  Future<void> clearCalibration() async {
+    calibration = null;
+    tracker.fxPerWidth = null;
+    notifyListeners();
+    await CalibrationStore.clear();
+  }
+
   Future<void> loadCalibration() async {
+    final s = await VisionSettingsStore.load();
+    if (_disposed) return;
+    _applySettings(s);
     final c = await CalibrationStore.load();
     if (_disposed || c == null) return;
     calibration = c;
@@ -146,7 +190,17 @@ class VisionPipeline extends ChangeNotifier {
 
   void _onResult(Duration t, FrameResult r) {
     if (_disposed || _decisionTimer == null) return;
-    markers = r.markers;
+    _ingest(t, r);
+  }
+
+  /// Testlerde kamera ve isolate olmadan tespit sonucu vermek için.
+  @visibleForTesting
+  void debugAddMarkers(List<DetectedMarker> found, int width, int height) =>
+      _ingest(now, FrameResult(found, width, height, 0));
+
+  void _ingest(Duration t, FrameResult r) {
+    // Yalnız elle girilen ID (ve istenmişse kutu) izlenir; diğerleri yok sayılır.
+    markers = [for (final m in r.markers) if (m.id == settings.robotId || m.id == settings.boxId) m];
     imageWidth = r.width;
     imageHeight = r.height;
     processMs = r.processMs;
@@ -160,10 +214,10 @@ class VisionPipeline extends ChangeNotifier {
         ? 0
         : (_doneTimes.length - 1) / ((done - _doneTimes.first).inMicroseconds / 1e6);
 
-    for (final m in r.markers) {
+    for (final m in markers) {
       lastSeen[m.id] = t;
     }
-    tracker.onFrame(t, r.markers, r.width, r.height);
+    tracker.onFrame(t, markers, r.width, r.height);
     if (_frames.hasListener) {
       _frames.add(FrameObservation(
         t: t,
@@ -171,6 +225,8 @@ class VisionPipeline extends ChangeNotifier {
         ground: tracker.robotGround,
         boxVisible: tracker.boxMarker != null,
         boxRel: tracker.boxRel,
+        marker: tracker.robotMarker,
+        intrinsics: tracker.intrinsics(r.width, r.height),
       ));
     }
 
@@ -203,7 +259,7 @@ class VisionPipeline extends ChangeNotifier {
     final side = recentRobotSidePx;
     if (side == null || imageWidth == 0) return null;
     final fx = (tracker.fxPerWidth ?? VisionConfig.defaultFxPerWidth) * math.max(imageWidth, imageHeight);
-    return fx * VisionConfig.markerSizeM / side;
+    return fx * settings.markerSizeM / side;
   }
 
   /// Robot marker'ı `distanceCm` uzaklıkta, kameraya dik dururken çağrılır.
@@ -211,11 +267,11 @@ class VisionPipeline extends ChangeNotifier {
   Future<String?> calibrate(double distanceCm) async {
     if (!(distanceCm >= 5 && distanceCm <= 500)) return 'Mesafe 5–500 cm arasında olmalı.';
     final side = recentRobotSidePx;
-    if (side == null) return 'ID 0 marker son 1 saniyede yeterince görülmedi.';
+    if (side == null) return 'ID ${settings.robotId} marker son 1 saniyede yeterince görülmedi.';
     final ratio = calibrateFxPerWidth(
       meanSidePx: side,
       distanceM: distanceCm / 100,
-      markerSizeM: VisionConfig.markerSizeM,
+      markerSizeM: settings.markerSizeM,
       width: imageWidth,
       height: imageHeight,
     );
