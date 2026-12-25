@@ -52,7 +52,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   /// Robotun yaptığı hareketi sesli söyler (hangi sekme açık olursa olsun).
   final VoiceAnnouncer _voice = VoiceAnnouncer();
 
-  /// İstasyon ışığından şarj algılama ve demo pil yüzdesi.
+  /// İstasyon ışığından şarj algılama.
   late final ChargeMonitor _charge = ChargeMonitor(
     onChargingChanged: (on) => _voice.announce(on ? 'Şarj oluyor' : 'Şarj bitti'),
   );

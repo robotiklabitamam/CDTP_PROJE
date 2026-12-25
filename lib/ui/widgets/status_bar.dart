@@ -7,7 +7,8 @@ import '../../vision/charge_monitor.dart';
 import '../theme.dart';
 
 /// Her sayfanın üstündeki sabit çubuk (README 4.1):
-/// solda eğim, ortada BLE durumu, sağda demo şarj yüzdesi ([ChargeMonitor]).
+/// solda eğim, ortada BLE durumu, sağda robotun ölçtüğü pil yüzdesi.
+/// ⚡ istasyon ışığından, kamerayla algılanır ([ChargeMonitor]).
 class StatusBar extends StatelessWidget implements PreferredSizeWidget {
   const StatusBar({super.key, required this.telemetry, required this.charge});
 
@@ -59,7 +60,9 @@ class StatusBar extends StatelessWidget implements PreferredSizeWidget {
                     child: FittedBox(
                       fit: BoxFit.scaleDown,
                       child: _Battery(
-                        pct: charge.demoPct,
+                        // Robot, pil ölçümü bağlı değilken 0 mV gönderir.
+                        pct: hasData && t.batteryMv > 0 ? t.batteryPct : null,
+                        stale: stale,
                         charging: charge.charging,
                         baseColor: fg,
                       ),
@@ -129,14 +132,19 @@ class _Battery extends StatelessWidget {
   const _Battery({
     required this.pct,
     required this.charging,
+    required this.stale,
     required this.baseColor,
   });
 
-  final int pct;
+  /// Telemetri ya da pil ölçümü yoksa null.
+  final int? pct;
   final bool charging;
+  final bool stale;
   final Color baseColor;
 
   IconData get _icon {
+    final pct = this.pct;
+    if (pct == null) return Icons.battery_unknown_rounded;
     if (pct >= 95) return Icons.battery_full_rounded;
     if (pct >= 80) return Icons.battery_6_bar_rounded;
     if (pct >= 65) return Icons.battery_5_bar_rounded;
@@ -149,22 +157,21 @@ class _Battery extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final color = pct < 20 && baseColor != Colors.white ? YtuColors.danger : baseColor;
+    final pct = this.pct;
+    final color = pct == null || stale
+        ? YtuColors.stale
+        : pct < 20 && baseColor != Colors.white
+        ? YtuColors.danger
+        : baseColor;
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
+        if (pct != null && stale) const _NoData(),
         if (charging)
           const Icon(Icons.bolt_rounded, size: 18, color: YtuColors.gold),
         Icon(_icon, size: 18, color: color),
         const SizedBox(width: 2),
-        Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.end,
-          children: [
-            Text('$pct%', style: TextStyle(color: color, height: 1.1)),
-            Text('demo', style: TextStyle(fontSize: 11, height: 1.1, color: color, fontWeight: FontWeight.w600)),
-          ],
-        ),
+        Text(pct == null ? '—%' : '$pct%', style: TextStyle(color: color)),
       ],
     );
   }

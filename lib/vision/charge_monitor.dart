@@ -6,20 +6,12 @@ import 'package:flutter/foundation.dart';
 
 import 'charge_light.dart';
 
-/// İstasyon ışığından şarjı algılar ve **demo** pil yüzdesini yürütür.
-///
-/// Algılama gerçektir (kamera). Yüzde ölçüm değildir: açılışta %100'dür,
-/// 30 dakikada boşalacak, şarjda 10 dakikada dolacak hızda değişir. Ekranda
-/// "demo" etiketiyle gösterilir ve test kayıtlarına yazılmaz; kayıtlara
-/// robotun telemetrisi girer.
+/// İstasyondaki kartın ışığından (kamera) şarjı algılar ve süresini sayar.
 class ChargeMonitor extends ChangeNotifier {
   ChargeMonitor({this.onChargingChanged}) {
-    _lastTick = _clock.elapsed;
-    _timer = Timer.periodic(const Duration(seconds: 1), (_) => _tick());
+    // Süre ve "ışık görünmüyor" yazısı kare gelmese de güncellensin.
+    _timer = Timer.periodic(const Duration(seconds: 1), (_) => notifyListeners());
   }
-
-  static const drainTime = Duration(minutes: 30);
-  static const fillTime = Duration(minutes: 10);
 
   /// Renk bu kadar süre görülünce durum değişir.
   static const confirm = Duration(milliseconds: 500);
@@ -33,11 +25,7 @@ class ChargeMonitor extends ChangeNotifier {
 
   final Stopwatch _clock = clock.stopwatch()..start();
   late final Timer _timer;
-  late Duration _lastTick;
   Duration _lastFrame = -_minInterval;
-
-  double _demoPct = 100;
-  int get demoPct => _demoPct.round();
 
   bool _charging = false;
   bool get charging => _charging;
@@ -77,20 +65,10 @@ class ChargeMonitor extends ChangeNotifier {
     _lightLast = t;
     final now = seen == ChargeLight.red;
     if (now == _charging || t - _lightSince < confirm) return;
-    _tick();
     _charging = now;
     _chargingSince = now ? t : null;
     notifyListeners();
     onChargingChanged?.call(now);
-  }
-
-  void _tick() {
-    final t = _clock.elapsed;
-    final dt = t - _lastTick;
-    _lastTick = t;
-    final full = _charging ? fillTime : -drainTime;
-    _demoPct = (_demoPct + 100 * dt.inMicroseconds / full.inMicroseconds).clamp(0, 100);
-    notifyListeners();
   }
 
   @override

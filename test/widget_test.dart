@@ -3,12 +3,24 @@ import 'package:cdtp_robot_app/ble/fake_robot_link.dart';
 import 'package:cdtp_robot_app/ble/robot_link.dart';
 import 'package:cdtp_robot_app/main.dart';
 import 'package:cdtp_robot_app/test_engine/test_trace.dart';
+import 'package:cdtp_robot_app/protocol/robot_protocol.dart';
 import 'package:cdtp_robot_app/ui/pages/control_page.dart';
 import 'package:cdtp_robot_app/ui/widgets/result_view.dart';
+import 'package:cdtp_robot_app/ui/widgets/status_bar.dart';
+import 'package:cdtp_robot_app/vision/charge_monitor.dart';
 import 'package:cdtp_robot_app/vision/vision_settings.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+class _Link extends FakeRobotLink {
+  void battery({required int pct, required int mv}) => onTelemetryBytes(
+    TelemetryPacket(
+      version: 1, seq: mv & 0xff, batteryPct: pct, charging: false, motorsEnabled: false, fault: false,
+      tiltCdeg: 0, batteryMv: mv, robotMs: 0,
+    ).encode(),
+  );
+}
 
 void main() {
   Future<void> pumpApp(WidgetTester tester) async {
@@ -31,14 +43,28 @@ void main() {
     }
   });
 
-  testWidgets('üst çubukta yüzde "demo" etiketiyle, Test sekmesinde şarj kartı', (tester) async {
+  testWidgets('robot verisi yokken yüzde uydurulmaz, Test sekmesinde şarj kartı', (tester) async {
     await pumpApp(tester);
-    expect(find.text('100%'), findsOneWidget);
-    expect(find.text('demo'), findsOneWidget);
+    expect(find.text('—%'), findsOneWidget);
     await tester.tap(find.widgetWithText(NavigationDestination, 'Test'));
     await tester.pump();
     await tester.scrollUntilVisible(find.text('Şarj olmuyor'), 200, scrollable: find.byType(Scrollable).first);
     expect(find.textContaining('Işık görünmüyor'), findsOneWidget);
+  });
+
+  testWidgets('üst çubuk robotun pil yüzdesini gösterir, 0 mV ölçüm yok demektir', (tester) async {
+    final link = _Link();
+    final charge = ChargeMonitor();
+    await tester.pumpWidget(MaterialApp(home: Scaffold(appBar: StatusBar(telemetry: link, charge: charge))));
+    link.battery(pct: 64, mv: 11300);
+    await tester.pump();
+    expect(find.text('64%'), findsOneWidget);
+    link.battery(pct: 0, mv: 0);
+    await tester.pump();
+    expect(find.text('—%'), findsOneWidget);
+    charge.dispose();
+    link.dispose();
+    await tester.pumpWidget(const SizedBox());
   });
 
   testWidgets('Kayıtlar sayfasında kayıt yoksa "Test yapılmadı" yazıyor', (tester) async {

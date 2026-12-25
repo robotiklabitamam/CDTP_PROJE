@@ -124,18 +124,13 @@ void main() {
       });
     });
 
-    test('demo yüzde 30 dakikada biter, 10 dakikada dolar', () {
+    test('şarj süresi sayılır, bitince sıfırlanır', () {
       run((a, m, _) {
-        expect(m.demoPct, 100);
-        a.elapse(const Duration(minutes: 15));
-        expect(m.demoPct, 50);
-        a.elapse(const Duration(minutes: 20));
-        expect(m.demoPct, 0);
         show(a, m, ChargeLight.red, 600);
-        a.elapse(const Duration(minutes: 5));
-        expect(m.demoPct, closeTo(50, 1));
-        a.elapse(const Duration(minutes: 6));
-        expect(m.demoPct, 100);
+        a.elapse(const Duration(seconds: 60));
+        expect(m.chargingFor.inSeconds, 60);
+        show(a, m, ChargeLight.blue, 700);
+        expect(m.chargingFor, Duration.zero);
       });
     });
   });

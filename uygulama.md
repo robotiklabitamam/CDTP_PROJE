@@ -128,9 +128,9 @@ ESP32 **hangi kaynaktan gelirse gelsin** (telefon ya da eldiven) bir komutu işl
 
 **Her sayfada sabit üst çubuk (`StatusBar`)** bulunur:
 - **Sol üst: eğim.** Örnek: `↗ −3.2°`. |eğim| > 15° iken turuncu, > 30° iken kırmızı.
-- **Sağ üst: şarj.** Örnek: `🔋 78% demo`, şarj oluyorsa yanında ⚡.
-  - **Yüzde ölçüm değildir, demodur** (`ChargeMonitor`): açılışta %100, 30 dakikada boşalacak, şarjda 10 dakikada dolacak hızda değişir. Test kayıtlarına yazılmaz; kayıtlara robotun telemetrisi girer. Robotta pil ölçümü (P39) bağlanınca telemetrideki gerçek değere dönülecek.
-  - **⚡ gerçektir, kamerayla algılanır** (`charge_light.dart`): istasyondaki kartın ışığı nişangâhta 0,5 s kırmızı görünürse şarj başladı, 0,5 s mavi görünürse bitti sayılır. Işık görünmüyorsa son durum korunur. Test ve Debug sekmesinde kamera açıkken çalışır.
+- **Sağ üst: şarj.** Örnek: `🔋 78%`, şarj oluyorsa yanında ⚡.
+  - **Yüzde robotun ölçümüdür** (P39, 100k/27k bölücü; 9 V = %0, 12,6 V = %100). Bölücü bağlı değilken robot 0 mV gönderir ve `—%` görünür.
+  - **⚡ kamerayla algılanır** (`charge_light.dart`): istasyondaki kartın ışığı nişangâhta 0,5 s kırmızı görünürse şarj başladı, 0,5 s mavi görünürse bitti sayılır. Işık görünmüyorsa son durum korunur. Test ve Debug sekmesinde kamera açıkken çalışır.
 - **Orta: BLE bağlantı durumu ikonu.** Bağlı, aranıyor ve kopuk durumları farklı ikonlarla gösterilir. Kopukken üst çubuk kırmızılaşır.
 - **Veri tazeliği:** Son telemetri 2 s'den eskiyse değerler gri gösterilir ve yanında "veri yok" yazar.
 
