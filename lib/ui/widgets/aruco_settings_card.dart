@@ -4,7 +4,6 @@ import 'package:material_ui/material_ui.dart';
 import '../../vision/vision_config.dart';
 import '../../vision/vision_pipeline.dart';
 import '../../vision/vision_settings.dart';
-import '../theme.dart';
 import 'section_card.dart';
 
 /// İzlenecek marker'ın ID'si (elle girilir) ve ölçüm ayarları. Test ve Debug
@@ -18,12 +17,6 @@ class ArucoSettingsCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final s = vision.settings;
-    final fx = vision.calibration?.fxPerWidth ?? VisionConfig.defaultFxPerWidth;
-    // Tam aşağı bakan kamerada 16:9 görüntünün kapsadığı alan ve marker'ın boyu.
-    final long = s.cameraHeightCm / fx, short = long * 9 / 16;
-    final px = fx * 1920 * s.markerSizeCm / s.cameraHeightCm;
-    final height = vision.tracker.plane.plane?.d.abs();
-    final mismatch = height != null && (height * 100 / s.cameraHeightCm > 1.4 || height * 100 / s.cameraHeightCm < 0.7);
 
     return SectionCard(
       title: 'ArUco Marker',
@@ -76,51 +69,14 @@ class ArucoSettingsCard extends StatelessWidget {
             value: s.markerReversed,
             onChanged: enabled ? (v) => _apply(context, vision.settings.copyWith(markerReversed: v)) : null,
             title: const Text('Marker ters takılı (180° düzelt)', style: TextStyle(fontWeight: FontWeight.w600)),
-            subtitle: const Text('Önizlemede çizgi robotun önünü göstermeli'),
           ),
           SwitchListTile(
             contentPadding: EdgeInsets.zero,
             dense: true,
             value: s.trackBox,
             onChanged: enabled ? (v) => _apply(context, vision.settings.copyWith(trackBox: v)) : null,
-            title: const Text('Kutu marker\'ını da izle (isteğe bağlı)'),
-            subtitle: const Text('Kutuda ID ${VisionConfig.boxId} varsa. Kapalıyken kutu "ölçülmedi" yazılır.'),
+            title: const Text('Kutu marker\'ını da izle (ID ${VisionConfig.boxId})'),
           ),
-          const SizedBox(height: 4),
-          Text(
-            'Tam aşağı bakınca görüş ≈ ${long.toStringAsFixed(0)} × ${short.toStringAsFixed(0)} cm, '
-            'marker ≈ ${px.toStringAsFixed(0)} px (okuma sınırı ~${VisionConfig.minReadableSidePx.toStringAsFixed(0)} px). '
-            'Telefonun uzun kenarını robotun gidiş yönüne çevirin.',
-            style: TextStyle(
-              fontSize: 12,
-              color: px < VisionConfig.minReadableSidePx ? YtuColors.danger : YtuColors.textMuted,
-            ),
-          ),
-          if (long < 125)
-            const Padding(
-              padding: EdgeInsets.only(top: 4),
-              child: Text(
-                '1 m\'lik yol bu yükseklikte kadraja ancak sığar (1,2 m sığmaz): robotu kadrajın kenarından başlatın.',
-                style: TextStyle(fontSize: 12, color: YtuColors.warning),
-              ),
-            ),
-          if (px < 2 * VisionConfig.minReadableSidePx)
-            const Padding(
-              padding: EdgeInsets.only(top: 4),
-              child: Text(
-                'Bu marker küçük: kamera yükselince ya da eğilince okunmayabilir. Aynı ID\'yi en az 3 cm basıp '
-                'kamerayı 1 m\'ye çıkarın ya da gidiş yönüne ~25° eğin.',
-                style: TextStyle(fontSize: 12, color: YtuColors.warning),
-              ),
-            ),
-          if (mismatch)
-            Padding(
-              padding: const EdgeInsets.only(top: 4),
-              child: Text(
-                'Kamera ~${(height * 100).toStringAsFixed(0)} cm yüksekte görünüyor. Marker kenarı ve yükseklik doğru mu?',
-                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: YtuColors.danger),
-              ),
-            ),
         ],
       ),
     );

@@ -8,6 +8,7 @@ import '../../test_engine/test_runner.dart';
 import '../../test_engine/test_trace.dart';
 import '../../test_engine/thresholds.dart';
 import '../../vision/camera_session.dart';
+import '../../vision/charge_light.dart';
 import '../../vision/charge_monitor.dart';
 import '../../vision/motion_analyzer.dart';
 import '../theme.dart';
@@ -18,10 +19,10 @@ import '../widgets/result_view.dart';
 import '../widgets/section_card.dart';
 import '../widgets/status_bar.dart' show formatSigned;
 
-/// 2. sekme: ölçüt (Ö1, Ö2) ve alt test seçimi, ön kontrol, kamera, sayaç,
+/// 2. sekme: ölçüt (Ö1, Ö2, Ö3, Ö5) ve alt test seçimi, ön kontrol, kamera, sayaç,
 /// Testi Başlat/Bitir ve sonuç (uygulama.md 5. bölüm, şartname 8. bölüm).
 ///
-/// Bir oturum, bir ölçütün dört alt testidir; her alt test bir kez koşulur ve
+/// Bir oturum, bir ölçütün alt testleridir; her alt test bir kez koşulur ve
 /// geçti = 5 / kaldı = 0 olarak kaydedilir. Sonucu değiştiren kontrol yoktur.
 class TestPage extends StatefulWidget {
   const TestPage({super.key, required this.runner, required this.camera, required this.link, required this.charge});
@@ -82,7 +83,7 @@ class _TestPageState extends State<TestPage> {
       _runner.dismissResult();
       final n = _autoNext!;
       _autoNext = null;
-      if (_preflight().every((c) => c.$2)) {
+      if (_preflight(n).every((c) => c.$2)) {
         _start(n);
       } else {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -107,8 +108,16 @@ class _TestPageState extends State<TestPage> {
   }
 
   /// Ön kontrol koşulları (5.2): (açıklama, sağlandı mı).
-  List<(String, bool)> _preflight() {
+  List<(String, bool)> _preflight(SubTest? t) {
     final v = widget.camera.vision;
+    if (t != null && t.isCharge) {
+      return [
+        ('Kamera açık', widget.camera.isOpen),
+        t == SubTest.o3Reconnect
+            ? ('İstasyon ışığı kırmızı', widget.charge.light == ChargeLight.red)
+            : ('İstasyon ışığı mavi', widget.charge.light == ChargeLight.blue),
+      ];
+    }
     return [
       ('BLE bağlı ve son 2 s içinde telemetri geldi', widget.link.isConnected && !widget.link.isStale),
       ('Robot açık (Kontrol sekmesinde Robotu Aç)', widget.link.isConnected && widget.link.motorsEnabled),
@@ -119,14 +128,15 @@ class _TestPageState extends State<TestPage> {
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: Listenable.merge([_runner, widget.camera, widget.camera.vision, widget.link]),
+      listenable: Listenable.merge([_runner, widget.camera, widget.camera.vision, widget.link, widget.charge]),
       builder: (context, _) {
         final phase = _runner.phase;
         final busy = _runner.running;
-        final checks = _preflight();
-        final ready = checks.every((c) => c.$2);
         final current = busy || phase == RunPhase.done ? _runner.trace?.task : _selected;
         if (current != null) _group = current.group;
+        final checks = _preflight(current);
+        final ready = checks.every((c) => c.$2);
+        final usesLight = _group == TestGroup.o3 || _group == TestGroup.o5;
 
         return ListView(
           padding: const EdgeInsets.all(16),
@@ -150,7 +160,7 @@ class _TestPageState extends State<TestPage> {
             const SizedBox(height: 14),
             CameraPreviewBox(
               camera: widget.camera,
-              showReticle: !busy,
+              showReticle: !busy || usesLight,
               topLeft: PreviewBadge(
                 icon: Icons.fiber_manual_record,
                 iconColor: widget.camera.recording ? Colors.redAccent : Colors.white38,
@@ -158,7 +168,7 @@ class _TestPageState extends State<TestPage> {
               ),
               bottom: _overlay(),
             ),
-            if (!busy) ...[
+            if (usesLight) ...[
               const SizedBox(height: 14),
               ChargeCard(charge: widget.charge),
             ],
@@ -168,7 +178,7 @@ class _TestPageState extends State<TestPage> {
               const SizedBox(height: 14),
               _TiltCard(runner: _runner, link: widget.link),
             ],
-            if (busy && current != null && current != SubTest.o1Balance && current != SubTest.o1TiltRecovery) ...[
+            if (busy && current != null && current != SubTest.o1Balance && current != SubTest.o1TiltRecovery && !current.isCharge) ...[
               const SizedBox(height: 14),
               _CommandsCard(runner: _runner),
             ],
@@ -220,7 +230,7 @@ class _TestPageState extends State<TestPage> {
   }
 
   Future<void> _start(SubTest t) async {
-    await _runner.start(task: t, link: widget.link, camera: widget.camera);
+    await _runner.start(task: t, link: widget.link, camera: widget.camera, charge: widget.charge);
     final err = _runner.videoError;
     if (err != null && mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -235,7 +245,7 @@ class _TestPageState extends State<TestPage> {
       builder: (context) => AlertDialog(
         title: Text('${_group.code} için yeni oturum'),
         content: const Text(
-          'Dört alt test yeniden koşulabilir. Önceki oturumun kayıtları silinmez ve '
+          'Alt testler yeniden koşulabilir. Önceki oturumun kayıtları silinmez ve '
           'Kayıtlar sekmesinde olduğu gibi kalır.',
         ),
         actions: [
@@ -288,8 +298,8 @@ class _TestPageState extends State<TestPage> {
                 ChoiceChip(
                   selected: g == _group,
                   showCheckmark: false,
-                  label: Text('${g.code} · ${g.title}${g.implemented ? '' : ' (yakında)'}'),
-                  onSelected: enabled && g.implemented
+                  label: Text('${g.code} · ${g.title}'),
+                  onSelected: enabled
                       ? (_) => setState(() {
                             _group = g;
                             _picked = null;
@@ -303,7 +313,7 @@ class _TestPageState extends State<TestPage> {
             children: [
               Expanded(
                 child: Text(
-                  'Oturum $session\n$done/4 alt test · puan $score/${4 * pointsPerSubtest}',
+                  'Oturum $session\n$done/${_group.subtests.length} alt test · puan $score/${4 * pointsPerSubtest}',
                   style: const TextStyle(fontSize: 12, color: YtuColors.textMuted, fontFeatures: tabularFigures),
                 ),
               ),
@@ -323,7 +333,6 @@ class _TestPageState extends State<TestPage> {
               value: _runner.autoSequence,
               onChanged: (v) => setState(() => _runner.autoSequence = v),
               title: const Text('Ö1.1 → Ö1.3 otomatik sırayla koşulsun'),
-              subtitle: const Text('Ö1.2 ve Ö1.3\'te robotu uygulama sürer; Ö1.4 elle eğme gerektirir.'),
             ),
           if (current != null) ...[
             const SizedBox(height: 10),
@@ -337,7 +346,7 @@ class _TestPageState extends State<TestPage> {
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
-                      '${current.code} · ${current.criteria}\n${_instructions(current)}',
+                      '${current.code} · ${current.criteria}',
                       style: const TextStyle(fontSize: 13, color: YtuColors.navy, height: 1.35),
                     ),
                   ),
@@ -347,7 +356,7 @@ class _TestPageState extends State<TestPage> {
           ] else ...[
             const SizedBox(height: 10),
             const Text(
-              'Bu oturumun dört alt testi tamamlandı. Tekrar denemek için Yeni Oturum açın.',
+              'Bu oturumun alt testleri tamamlandı.',
               style: TextStyle(fontSize: 13, color: YtuColors.textMuted),
             ),
           ],
@@ -392,23 +401,6 @@ class _TestPageState extends State<TestPage> {
     );
   }
 
-  static String _instructions(SubTest t) => switch (t) {
-        SubTest.o1Balance => 'Robotu dengede ve kutuyla bırakın, Testi Başlat\'a basın. 30 s dolunca test biter.',
-        SubTest.o1Forward || SubTest.o1Backward =>
-          'Robotun ${t == SubTest.o1Forward ? 'önünde' : 'arkasında'} ~1,5 m boş alan bırakın ve yolun tamamı kadrajda olsun. Uygulama bir kez '
-              '${t == SubTest.o1Forward ? 'İLERİ' : 'GERİ'} gönderir, robot ~1 m gidip kendisi durur; 3 s durunca test biter.',
-        SubTest.o1TiltRecovery => 'Testi başlatın. Robotu ~+10° eğip ~2 s tutun ve bırakın; toparlanınca '
-            '~−10° eğip ~2 s tutun ve bırakın. İki yön ölçülünce test biter.',
-        _ => 'Testi başlatın, eldivenden ${_cmdName(t)} verin ve eli düzeltin (DUR). Robot '
-            '${t == SubTest.o2Left || t == SubTest.o2Right ? '~90° dönüp' : '~0,5 m gidip'} kendisi durunca test biter.',
-      };
-
-  static String _cmdName(SubTest t) => switch (t) {
-        SubTest.o2Forward => 'İLERİ',
-        SubTest.o2Backward => 'GERİ',
-        SubTest.o2Left => 'SOLA DÖN',
-        _ => 'SAĞA DÖN',
-      };
 }
 
 String formatClock(Duration d) {
@@ -440,6 +432,19 @@ class _TimerCard extends StatelessWidget {
               'Robot yol alıp ${Thresholds.guidanceFinalStop.inSeconds} s durunca test kendiliğinden biter';
         case SubTest.o1TiltRecovery:
           hint = 'İki yönde de toparlanma ölçülünce test kendiliğinden biter';
+        case SubTest.o3ChargeStart:
+          hint = 'Şarj başlayınca test kendiliğinden biter';
+        case SubTest.o3Reconnect:
+          hint = 'Işık sönüp yeniden yanınca test kendiliğinden biter';
+        case SubTest.o5Mission1 || SubTest.o5Mission2 || SubTest.o5Mission3 || SubTest.o5Mission4:
+          final p = missionProgress(runner.trace!, elapsed);
+          hint = p.glove.isEmpty
+              ? 'Eldivenden komut bekleniyor'
+              : p.wait < Thresholds.missionWait
+              ? 'Hedefte bekleme: ${p.wait.inSeconds}/${Thresholds.missionWait.inSeconds} s'
+              : p.charge == null
+              ? 'Bekleme tamam · şarj bekleniyor'
+              : 'Şarj başladı';
         case null:
           break;
         default:
@@ -543,12 +548,11 @@ class _CommandsCard extends StatelessWidget {
     final cmds = trace == null ? const <CommandSample>[] : trace.commands;
     return SectionCard(
       title: 'Komutlar',
-      subtitle: 'Komut geldikten sonra robot ${Thresholds.maxReaction.inSeconds} s içinde harekete geçmeli',
       icon: Icons.sensors_rounded,
       child: cmds.isEmpty
           ? const Padding(
               padding: EdgeInsets.symmetric(vertical: 6),
-              child: Text('Henüz komut gelmedi. Eldivenden komut verin.',
+              child: Text('Henüz komut gelmedi.',
                   style: TextStyle(color: YtuColors.textMuted)),
             )
           : Column(
@@ -600,7 +604,6 @@ class _PreflightCard extends StatelessWidget {
   Widget build(BuildContext context) {
     return SectionCard(
       title: 'Ön Kontrol',
-      subtitle: 'Tüm koşullar sağlanınca test başlatılabilir',
       icon: Icons.checklist_rounded,
       child: Column(
         children: [
@@ -655,16 +658,6 @@ class _ResultCard extends StatelessWidget {
             ),
             const SizedBox(height: 10),
             CriteriaTable(criteria: r.criteria),
-            if (r.notMeasured.any((c) => c.id == 'distance' || c.id == 'amount'))
-              const Text(
-                'Mesafe/açı ölçülmedi: karar yön, tepki süresi, durma ve dengeye göredir.',
-                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: YtuColors.warning),
-              ),
-            if (r.notMeasured.any((c) => c.id == 'box_on_robot'))
-              const Text(
-                'Uygulama kutuyu ölçmedi: kutunun düşmediğini gözle doğrulayın.',
-                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: YtuColors.warning),
-              ),
             const SizedBox(height: 10),
             if (runner.record != null)
               Text(

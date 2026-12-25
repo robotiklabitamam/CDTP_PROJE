@@ -1,4 +1,4 @@
-/// Alt test değerlendiricileri ve otomatik bitiş koşulları (şartname 8. bölüm, Ö1 ve Ö2).
+/// Alt test değerlendiricileri ve otomatik bitiş koşulları (şartname 8. bölüm, Ö1, Ö2, Ö3, Ö5).
 ///
 /// Saf Dart fonksiyonlarıdır: ölçüm dizisini ([TestTrace]) alır, sonucu döndürür.
 /// Her alt test yalnız "geçti = 5" ya da "kaldı = 0" olur; sonuç yalnızca
@@ -7,6 +7,7 @@ library;
 
 import 'dart:math' as math;
 
+import '../vision/charge_light.dart';
 import 'test_trace.dart';
 import 'thresholds.dart';
 
@@ -18,6 +19,10 @@ Evaluation evaluate(TestTrace trace, Duration duration) => switch (trace.task) {
       SubTest.o1TiltRecovery => evaluateTiltRecovery(trace, duration),
       SubTest.o2Forward || SubTest.o2Backward || SubTest.o2Left || SubTest.o2Right =>
         evaluateGloveCommand(trace, duration),
+      SubTest.o3ChargeStart => evaluateChargeStart(trace, duration),
+      SubTest.o3Reconnect => evaluateReconnect(trace, duration),
+      SubTest.o5Mission1 || SubTest.o5Mission2 || SubTest.o5Mission3 || SubTest.o5Mission4 =>
+        evaluateMission(trace, duration),
     };
 
 /// Test sürerken çağrılır; test bitmeliyse nedenini döndürür.
@@ -26,6 +31,8 @@ EndReason? checkAutoEnd(TestTrace trace, Duration now) => switch (trace.task) {
       SubTest.o1Forward || SubTest.o1Backward => _autoEndLinearMove(trace, now),
       SubTest.o1TiltRecovery => _autoEndTiltRecovery(trace, now),
       SubTest.o2Forward || SubTest.o2Backward || SubTest.o2Left || SubTest.o2Right => _autoEndGloveCommand(trace, now),
+      SubTest.o3ChargeStart || SubTest.o3Reconnect => _autoEndCharge(trace, now),
+      SubTest.o5Mission1 || SubTest.o5Mission2 || SubTest.o5Mission3 || SubTest.o5Mission4 => _autoEndMission(trace, now),
     };
 
 // =============================================================================
@@ -556,6 +563,212 @@ Duration? reactionTime(TestTrace trace, Duration cmdT) {
 }
 
 // =============================================================================
+// Ö3: istasyon ışığı
+
+/// Doğrulanmış ışık durumları, sırayla (ardışık iki durum hep farklı renktedir).
+List<LightSample> chargePhases(TestTrace trace) {
+  final out = <LightSample>[];
+  LightSample? since;
+  var last = Duration.zero;
+  for (final s in trace.lights) {
+    if (s.light == ChargeLight.none) continue;
+    if (since == null || s.light != since.light || s.t - last > Thresholds.lightMaxGap) since = s;
+    last = s.t;
+    if (s.t - since.t >= Thresholds.lightConfirm && (out.isEmpty || out.last.light != s.light)) out.add(since);
+  }
+  return out;
+}
+
+/// Son durum kırmızıysa ne zamandır sürdüğü (son görülen kareye kadar).
+Duration _chargeHeld(TestTrace trace, List<LightSample> phases) =>
+    phases.isEmpty || phases.last.light != ChargeLight.red ? Duration.zero : trace.lights.last.t - phases.last.t;
+
+Criterion _holdCriterion(TestTrace trace, List<LightSample> phases) {
+  final held = _chargeHeld(trace, phases);
+  return Criterion(
+    id: 'charge_hold',
+    label: 'Şarj sürüyor',
+    measured: '${_f(secondsOf(held), 1)} s',
+    threshold: '≥ ${_f(secondsOf(Thresholds.chargeHold), 0)} s',
+    pass: held >= Thresholds.chargeHold,
+    value: secondsOf(held),
+  );
+}
+
+/// Robotu istasyona kimin ya da neyin getirdiğini kamera ışıktan anlayamaz.
+const _autonomousDocking = Criterion.notMeasured(
+  id: 'autonomous_docking',
+  label: 'Otonom yerleşme',
+  measured: 'ölçülmedi',
+  threshold: 'insan müdahalesi olmadan',
+);
+
+String _atText(Duration? t, String none) => t == null ? none : '${_f(secondsOf(t), 1)}. saniyede';
+
+Evaluation evaluateChargeStart(TestTrace trace, Duration duration) {
+  final phases = chargePhases(trace);
+  final idle = phases.isNotEmpty && phases.first.light == ChargeLight.blue;
+  final start = idle && phases.length > 1 ? phases[1].t : null;
+  final criteria = [
+    Criterion(
+      id: 'idle_first',
+      label: 'Başta şarj yok (mavi)',
+      measured: phases.isEmpty ? 'ışık görülmedi' : (idle ? 'mavi' : 'kırmızı'),
+      threshold: 'mavi',
+      pass: idle,
+    ),
+    Criterion(
+      id: 'charge_start',
+      label: 'Şarj başladı (kırmızı)',
+      measured: _atText(start, 'başlamadı'),
+      threshold: 'mavi → kırmızı',
+      pass: start != null,
+      value: start == null ? null : secondsOf(start),
+    ),
+    _holdCriterion(trace, phases),
+    const Criterion.notMeasured(
+      id: 'dock_to_charge',
+      label: 'Yerleşme → şarj süresi',
+      measured: 'ölçülmedi',
+      threshold: '≤ 5 s',
+    ),
+    _autonomousDocking,
+  ];
+  return Evaluation(pass: !criteria.any((c) => c.failed), criteria: criteria);
+}
+
+Evaluation evaluateReconnect(TestTrace trace, Duration duration) {
+  final phases = chargePhases(trace);
+  final charged = phases.isNotEmpty && phases.first.light == ChargeLight.red;
+  final off = charged && phases.length > 1 ? phases[1].t : null;
+  final on = charged && phases.length > 2 ? phases[2].t : null;
+  final criteria = [
+    Criterion(
+      id: 'charging_first',
+      label: 'Başta şarj oluyor (kırmızı)',
+      measured: phases.isEmpty ? 'ışık görülmedi' : (charged ? 'kırmızı' : 'mavi'),
+      threshold: 'kırmızı',
+      pass: charged,
+    ),
+    Criterion(
+      id: 'light_off',
+      label: 'Çekilince söndü',
+      measured: _atText(off, 'sönmedi'),
+      threshold: 'kırmızı → mavi',
+      pass: off != null,
+      value: off == null ? null : secondsOf(off),
+    ),
+    Criterion(
+      id: 'light_on',
+      label: 'Yeniden yandı',
+      measured: _atText(on, 'yanmadı'),
+      threshold: 'mavi → kırmızı',
+      pass: on != null,
+      value: on == null ? null : secondsOf(on),
+    ),
+    _holdCriterion(trace, phases),
+    const Criterion.notMeasured(
+      id: 'light_times',
+      label: 'Sönme ve yanma süresi',
+      measured: 'ölçülmedi',
+      threshold: '≤ 2 s / ≤ 5 s',
+    ),
+  ];
+  return Evaluation(pass: !criteria.any((c) => c.failed), criteria: criteria);
+}
+
+EndReason? _autoEndCharge(TestTrace trace, Duration now) {
+  final phases = chargePhases(trace);
+  final want = trace.task == SubTest.o3Reconnect ? 3 : 2;
+  if (phases.length >= want && _chargeHeld(trace, phases) >= Thresholds.chargeHold) return EndReason.chargeConfirmed;
+  return now >= Thresholds.chargeTestTimeout ? EndReason.timeout : null;
+}
+
+// =============================================================================
+// Ö5: bütünleşik görev
+
+/// Görevin [now] anına kadarki ilerleyişi.
+///
+/// Hedefte bekleme komutlardan bulunur: bir eldiven hareketinin bitmiş
+/// sayılmasından sonra, yeni hareket komutu ya da şarj gelene kadar geçen süre.
+({List<CommandSample> glove, bool phone, Duration wait, Duration? charge}) missionProgress(
+  TestTrace trace,
+  Duration now,
+) {
+  final moves = [for (final c in trace.commands) if (c.applied && c.isMotion) c];
+  final glove = [for (final c in moves) if (c.source == 'glove') c];
+  Duration? charge;
+  if (glove.isNotEmpty) {
+    for (final p in chargePhases(trace)) {
+      if (p.light == ChargeLight.red && p.t > glove.first.t) {
+        charge = p.t;
+        break;
+      }
+    }
+  }
+  var wait = Duration.zero;
+  for (final c in glove) {
+    var end = charge ?? now;
+    for (final m in moves) {
+      if (m.t > c.t && m.t < end) end = m.t;
+    }
+    final w = end - c.t - Thresholds.missionMoveTime;
+    if (w > wait) wait = w;
+  }
+  return (glove: glove, phone: moves.length != glove.length, wait: wait, charge: charge);
+}
+
+Evaluation evaluateMission(TestTrace trace, Duration duration) {
+  final p = missionProgress(trace, duration);
+  final phases = chargePhases(trace);
+  final criteria = [
+    Criterion(
+      id: 'glove_moves',
+      label: 'Eldivenle yönlendirme',
+      measured: p.phone ? 'telefondan da komut geldi' : '${p.glove.length} komut',
+      threshold: 'yalnız eldiven, en az 1 komut',
+      pass: p.glove.isNotEmpty && !p.phone,
+      value: p.glove.length,
+    ),
+    Criterion(
+      id: 'target_wait',
+      label: 'Hedefte bekleme',
+      measured: '${_f(secondsOf(p.wait), 1)} s',
+      threshold: '≥ ${_f(secondsOf(Thresholds.missionWait), 0)} s',
+      pass: p.wait >= Thresholds.missionWait,
+      value: secondsOf(p.wait),
+    ),
+    Criterion(
+      id: 'charge_start',
+      label: 'Şarj başladı (kırmızı)',
+      measured: _atText(p.charge, 'başlamadı'),
+      threshold: 'görev sonunda kırmızı',
+      pass: p.charge != null,
+      value: p.charge == null ? null : secondsOf(p.charge!),
+    ),
+    _holdCriterion(trace, phases),
+    _boxCriterion(trace, duration),
+    _tiltCriterion(trace, Thresholds.fallTiltDeg, id: 'no_fall', label: 'Denge korundu (|eğim|)'),
+    _autonomousDocking,
+  ];
+  return Evaluation(
+    pass: !criteria.any((c) => c.failed),
+    criteria: criteria,
+    measurements: {'glove_commands': p.glove.length},
+  );
+}
+
+EndReason? _autoEndMission(TestTrace trace, Duration now) {
+  final fail = _commonFailure(trace, now, markerLossEnds: false);
+  if (fail != null) return fail;
+  if (missionProgress(trace, now).charge != null &&
+      _chargeHeld(trace, chargePhases(trace)) >= Thresholds.chargeHold) {
+    return EndReason.chargeConfirmed;
+  }
+  return now >= Thresholds.missionTimeout ? EndReason.timeout : null;
+}
+
+// =============================================================================
 // Ortak kriterler
 
 /// Test sırasında hemen KALDI ile bitiren durumlar.
@@ -629,7 +842,7 @@ Criterion _boxCriterion(TestTrace trace, Duration duration, {bool lenientLoss = 
     return const Criterion.notMeasured(
       id: 'box_on_robot',
       label: 'Kutu robot üzerinde',
-      measured: 'ölçülmedi (kutu marker\'ı yok), gözle doğrulayın',
+      measured: 'ölçülmedi',
       threshold: 'kutu düşmemeli',
     );
   }

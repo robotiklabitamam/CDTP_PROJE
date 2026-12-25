@@ -13,6 +13,8 @@ import '../protocol/robot_protocol.dart';
 import '../records/record_store.dart';
 import '../vision/aruco_detector.dart';
 import '../vision/camera_session.dart';
+import '../vision/charge_light.dart';
+import '../vision/charge_monitor.dart';
 import '../vision/marker_pose.dart';
 import '../vision/motion_analyzer.dart';
 import '../vision/robot_tracker.dart';
@@ -21,7 +23,7 @@ import 'evaluators.dart';
 import 'test_trace.dart';
 import 'thresholds.dart';
 
-const appVersion = '1.3.0+4';
+const appVersion = '1.5.0+6';
 
 enum _Drive { off, waiting, sending, driving, stopped }
 
@@ -216,6 +218,7 @@ class TestRunner extends ChangeNotifier {
     required SubTest task,
     required RobotLink link,
     required CameraSession camera,
+    ChargeMonitor? charge,
   }) async {
     if (running) return;
     final session = sessionId(task.group);
@@ -298,6 +301,10 @@ class TestRunner extends ChangeNotifier {
         gloveLatencyMs: ev.gloveLatencyMs,
       ));
     }));
+    if (charge != null) {
+      final t0 = charge.now;
+      _subs.add(charge.samples.listen((e) => trace.lights.add(LightSample(t: e.$1 - t0, light: e.$2))));
+    }
     _visionListener = () {
       final d = vision.decision;
       if (d.at == _lastDecisionAt || d.at < _visionT0) return;
@@ -544,6 +551,7 @@ class TestRunner extends ChangeNotifier {
         for (final s in trace.poses) s.toJson(),
         for (final s in trace.telemetry) s.toJson(),
         for (final s in trace.commands) s.toJson(),
+        ..._lightChanges(trace.lights),
         ..._decisions,
         for (final o in outages) {'type': 'ble_outage', 't': o['start_s'], 'length_s': o['length_s']},
       ]..sort((a, b) => (a['t'] as num).compareTo(b['t'] as num)),
@@ -563,6 +571,15 @@ class TestRunner extends ChangeNotifier {
     await reloadRecords();
     _phase = RunPhase.done;
     notifyListeners();
+  }
+
+  /// Kare kare aynı ışık yazılmaz, yalnız renk değişimleri kaydedilir.
+  static Iterable<Map<String, Object?>> _lightChanges(List<LightSample> lights) sync* {
+    ChargeLight? last;
+    for (final s in lights) {
+      if (s.light != last) yield s.toJson();
+      last = s.light;
+    }
   }
 
   /// Eklenti yoksa (test, masaüstü) hata senkron da gelebilir; ikisi de yutulur.

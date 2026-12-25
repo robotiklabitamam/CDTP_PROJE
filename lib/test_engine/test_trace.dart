@@ -4,19 +4,21 @@
 /// "Testi Başlat" anına (`t0`) göre, telefonun monotonik saatinden.
 library;
 
+import '../vision/charge_light.dart';
+
 /// Şartname 8. bölümdeki ölçütler. Her ölçüt dört adet 5 puanlık alt testten oluşur.
+/// Ö3.1 ve Ö3.2 (otonom yönelme ve yerleşme) uygulamada ölçülmez, listede yoktur.
 enum TestGroup {
   o1('O1', 'Ö1', 'Denge ve temel hareket'),
   o2('O2', 'Ö2', 'Giyilebilir eldivenle komut'),
-  o3('O3', 'Ö3', 'Otomatik şarj istasyonu', implemented: false),
-  o5('O5', 'Ö5', 'Bütünleşik görev', implemented: false);
+  o3('O3', 'Ö3', 'Otomatik şarj istasyonu'),
+  o5('O5', 'Ö5', 'Bütünleşik görev');
 
-  const TestGroup(this.id, this.code, this.title, {this.implemented = true});
+  const TestGroup(this.id, this.code, this.title);
 
   final String id;
   final String code;
   final String title;
-  final bool implemented;
 
   List<SubTest> get subtests => [for (final s in SubTest.values) if (s.group == this) s];
 
@@ -32,20 +34,30 @@ enum TestGroup {
 enum SubTest {
   o1Balance(TestGroup.o1, 1, 'o1_static_balance', '30 s statik denge',
       'Robot 30 s dengede kalır: yerinden ayrılmaz, |eğim| < 15°.'),
-  o1Forward(TestGroup.o1, 2, 'o1_forward', '~1 m ileri + 3 s dur',
-      'Robot ileri ~1 m gider ve en az 3 s durur.'),
-  o1Backward(TestGroup.o1, 3, 'o1_backward', '~1 m geri + 3 s dur',
-      'Robot geri ~1 m gider ve en az 3 s durur.'),
+  o1Forward(TestGroup.o1, 2, 'o1_forward', 'İleri git ve dur',
+      'Robot ileri gider ve en az 3 s durur.'),
+  o1Backward(TestGroup.o1, 3, 'o1_backward', 'Geri git ve dur',
+      'Robot geri gider ve en az 3 s durur.'),
   o1TiltRecovery(TestGroup.o1, 4, 'o1_tilt_recovery', '±10° eğimden toparlanma',
       'Robot önce ~+10°, sonra ~−10° eğilip bırakılır; her ikisinde de 10 s içinde dengeyi bulur.'),
   o2Forward(TestGroup.o2, 1, 'o2_forward', 'İLERİ komutu',
-      'Eldivenden İLERİ → 2 s içinde tepki, ~0,5 m ileri, DUR ile durur, denge korunur.'),
+      'Eldivenden İLERİ → 2 s içinde tepki, ileri gider, DUR ile durur, denge korunur.'),
   o2Backward(TestGroup.o2, 2, 'o2_backward', 'GERİ komutu',
-      'Eldivenden GERİ → 2 s içinde tepki, ~0,5 m geri, DUR ile durur, denge korunur.'),
+      'Eldivenden GERİ → 2 s içinde tepki, geri gider, DUR ile durur, denge korunur.'),
   o2Left(TestGroup.o2, 3, 'o2_left', 'SOLA DÖN komutu',
-      'Eldivenden SOLA DÖN → 2 s içinde tepki, ~90° sola, DUR ile durur, denge korunur.'),
+      'Eldivenden SOLA DÖN → 2 s içinde tepki, sola döner, DUR ile durur, denge korunur.'),
   o2Right(TestGroup.o2, 4, 'o2_right', 'SAĞA DÖN komutu',
-      'Eldivenden SAĞA DÖN → 2 s içinde tepki, ~90° sağa, DUR ile durur, denge korunur.');
+      'Eldivenden SAĞA DÖN → 2 s içinde tepki, sağa döner, DUR ile durur, denge korunur.'),
+  o3ChargeStart(TestGroup.o3, 3, 'o3_charge_start', 'Şarj kendiliğinden başlar',
+      'Robot istasyona yerleşince istasyonun ışığı maviden kırmızıya döner.'),
+  o3Reconnect(TestGroup.o3, 4, 'o3_reconnect', 'Çekilince söner, gelince yanar',
+      'Robot çekilince şarj ışığı söner, yeniden yerleşince tekrar yanar.'),
+  o5Mission1(TestGroup.o5, 1, 'o5_mission_1', 'Tam görev 1', _mission),
+  o5Mission2(TestGroup.o5, 2, 'o5_mission_2', 'Tam görev 2', _mission),
+  o5Mission3(TestGroup.o5, 3, 'o5_mission_3', 'Tam görev 3', _mission),
+  o5Mission4(TestGroup.o5, 4, 'o5_mission_4', 'Tam görev 4', _mission);
+
+  static const _mission = 'Eldivenle hedefe gider, kutuyla 5 s bekler, istasyonda şarj başlar.';
 
   const SubTest(this.group, this.no, this.id, this.title, this.criteria);
 
@@ -59,6 +71,9 @@ enum SubTest {
 
   /// "Ö1.2" gibi kısa ad.
   String get code => '${group.code}.$no';
+
+  bool get isCharge => group == TestGroup.o3;
+  bool get isMission => group == TestGroup.o5;
 
   /// Uygulama robotu kendisi sürer (Ö1.2, Ö1.3).
   bool get autoDrive => this == o1Forward || this == o1Backward;
@@ -92,6 +107,7 @@ enum EndReason {
   durationReached('duration_reached', 'Süre doldu'),
   robotStopped('robot_stopped', 'Robot hareketten sonra durdu'),
   recovered('recovered', 'İki yönde de toparlanma ölçüldü'),
+  chargeConfirmed('charge_confirmed', 'Şarj ışığı doğrulandı'),
   fall('fall', 'Düşme tespit edildi (|eğim| > 45°)'),
   markerLost('marker_lost', 'Robot marker\'ı 1 s\'den uzun görünmedi'),
   boxDropped('box_dropped', 'Kutu düştü'),
@@ -212,6 +228,16 @@ class CommandSample {
       };
 }
 
+/// Kameranın gördüğü istasyon ışığı (yalnız kırmızı/mavi seçilen kareler).
+class LightSample {
+  const LightSample({required this.t, required this.light});
+
+  final Duration t;
+  final ChargeLight light;
+
+  Map<String, Object?> toJson() => {'type': 'charge_light', 't': secondsOf(t), 'light': light.name};
+}
+
 /// Bir testin tüm ölçümleri.
 class TestTrace {
   TestTrace({
@@ -219,15 +245,18 @@ class TestTrace {
     List<PoseSample>? poses,
     List<TelemetrySample>? telemetry,
     List<CommandSample>? commands,
+    List<LightSample>? lights,
   })  : poses = poses ?? [],
         telemetry = telemetry ?? [],
-        commands = commands ?? [];
+        commands = commands ?? [],
+        lights = lights ?? [];
 
   final SubTest task;
 
   final List<PoseSample> poses;
   final List<TelemetrySample> telemetry;
   final List<CommandSample> commands;
+  final List<LightSample> lights;
 }
 
 /// Bir başarı kriterinin ölçülen değeri ve eşiği.

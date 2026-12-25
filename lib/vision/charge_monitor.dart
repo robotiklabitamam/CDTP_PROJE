@@ -23,6 +23,13 @@ class ChargeMonitor extends ChangeNotifier {
 
   final void Function(bool charging)? onChargingChanged;
 
+  final _samples = StreamController<(Duration, ChargeLight)>.broadcast(sync: true);
+
+  /// Işığın seçildiği her kare (zaman: [now]); test kaydı bunu dinler.
+  Stream<(Duration, ChargeLight)> get samples => _samples.stream;
+
+  Duration get now => _clock.elapsed;
+
   final Stopwatch _clock = clock.stopwatch()..start();
   late final Timer _timer;
   Duration _lastFrame = -_minInterval;
@@ -57,6 +64,7 @@ class ChargeMonitor extends ChangeNotifier {
   void onLight(ChargeLight seen) {
     if (seen == ChargeLight.none) return;
     final t = _clock.elapsed;
+    _samples.add((t, seen));
     if (seen != _light || t - _lightLast > maxGap) {
       _light = seen;
       _lightSince = t;
@@ -74,6 +82,7 @@ class ChargeMonitor extends ChangeNotifier {
   @override
   void dispose() {
     _timer.cancel();
+    _samples.close();
     super.dispose();
   }
 }

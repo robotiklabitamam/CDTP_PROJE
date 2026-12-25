@@ -43,10 +43,18 @@ void main() {
     }
   });
 
-  testWidgets('robot verisi yokken yüzde uydurulmaz, Test sekmesinde şarj kartı', (tester) async {
+  testWidgets('robot verisi yokken yüzde yerine çizgi, Ö3 içinde şarj kartı', (tester) async {
     await pumpApp(tester);
     expect(find.text('—%'), findsOneWidget);
     await tester.tap(find.widgetWithText(NavigationDestination, 'Test'));
+    await tester.pump();
+    await tester.tap(find.text('Ö3 · Otomatik şarj istasyonu'));
+    await tester.pump();
+    expect(find.textContaining('0/2 alt test'), findsOneWidget);
+    await tester.tap(find.text('Ö1 · Denge ve temel hareket'));
+    await tester.pump();
+    expect(find.text('Şarj istasyonu', skipOffstage: false), findsNothing);
+    await tester.tap(find.text('Ö3 · Otomatik şarj istasyonu'));
     await tester.pump();
     await tester.scrollUntilVisible(find.text('Şarj olmuyor'), 200, scrollable: find.byType(Scrollable).first);
     expect(find.textContaining('Işık görünmüyor'), findsOneWidget);
@@ -102,8 +110,8 @@ void main() {
     await pumpApp(tester);
     await tester.tap(find.widgetWithText(NavigationDestination, 'Test'));
     await tester.pump();
-    expect(find.text('Ö3 · Otomatik şarj istasyonu (yakında)'), findsOneWidget);
-    for (final t in ['30 s statik denge', '~1 m ileri + 3 s dur', '~1 m geri + 3 s dur', '±10° eğimden toparlanma']) {
+    expect(find.textContaining('yakında'), findsNothing);
+    for (final t in ['30 s statik denge', 'İleri git ve dur', 'Geri git ve dur', '±10° eğimden toparlanma']) {
       expect(find.text(t), findsOneWidget);
     }
     expect(find.textContaining('0/4 alt test · puan 0/20'), findsOneWidget);
@@ -172,15 +180,13 @@ void main() {
     await tester.pump(const Duration(milliseconds: 100));
     expect(find.text('Bağlı'), findsWidgets);
 
-    // Bağlıyken Aç/Kapat ve DUR kaydırmadan görünür; butonlarda miktar yazar.
+    // Bağlıyken Aç/Kapat ve DUR kaydırmadan görünür.
     await tester.tap(find.text('Robotu Aç'));
     await tester.pump(const Duration(milliseconds: 300));
     await tester.pump(const Duration(seconds: 1));
     for (final t in ['Robotu Kapat', 'İLERİ', 'SOL', 'DUR', 'SAĞ', 'GERİ']) {
       expect(tester.getRect(find.text(t)).bottom, lessThan(764), reason: t); // alt çubuğun üstünde
     }
-    expect(find.text('1 m'), findsNWidgets(2));
-    expect(find.text('90°'), findsNWidgets(2));
 
     // Peş peşe dokunma tek komuttur.
     await tester.tap(find.text('İLERİ'));
@@ -234,7 +240,7 @@ void main() {
     await tester.tap(find.text('Yeniden Başlat'));
     await tester.pumpAndSettle();
     expect(find.text('ESP32 yeniden başlatılsın mı?'), findsOneWidget);
-    expect(find.textContaining('Robotu tutun'), findsOneWidget);
+    expect(find.textContaining('Motorlar durur'), findsOneWidget);
     await tester.tap(find.text('Vazgeç'));
     await tester.pumpAndSettle();
   });
@@ -254,7 +260,7 @@ void main() {
     await tester.pump();
     // Kapalıyken yön tuşları kilitli, arayüz AÇ'a yönlendirir.
     expect(find.text('Kapalı'), findsOneWidget);
-    expect(find.textContaining('Robot kapalı. Robotu dik tutup'), findsOneWidget);
+    expect(find.text('Robot kapalı'), findsOneWidget);
     await tester.tap(find.text('GERİ'));
     await tester.pump(const Duration(milliseconds: 300));
     expect(link.commandLog, isEmpty);
@@ -262,7 +268,7 @@ void main() {
     await tester.tap(find.text('Robotu Aç'));
     await tester.pump(const Duration(milliseconds: 300));
     await tester.pump();
-    expect(find.textContaining('Robot açılmadı: yatık ya da çok eğik (şu an −52.0°)'), findsOneWidget);
+    expect(find.textContaining('Robot açılmadı: çok eğik (−52.0°)'), findsOneWidget);
 
     link.forcedTiltDeg = 2;
     await tester.tap(find.text('Robotu Aç'));
@@ -315,13 +321,13 @@ void main() {
     await tester.pump();
   });
 
-  // Kabul aralığı ya da ölçülen mesafe/açı: "0,8–1,2 m", "75–105°", "0,98 m", "12 cm"…
-  final rangeText = RegExp(r'0[.,]8.{0,3}1[.,]2|0[.,]4.{0,3}0[.,]6|75.{0,3}105|72.{0,3}108');
+  // Uyarılar, hedef mesafe/açı, kabul aralığı ya da ölçülen mesafe/açı: "0,8–1,2 m", "75–105°", "0,98 m", "12 cm"…
+  final rangeText = RegExp(r'\b1 m\b|0,5 m|90°|tutun|devril|0[.,]8.{0,3}1[.,]2|0[.,]4.{0,3}0[.,]6|75.{0,3}105|72.{0,3}108');
   Iterable<String> texts(WidgetTester tester) => tester
       .widgetList<RichText>(find.byType(RichText, skipOffstage: false))
       .map((w) => w.text.toPlainText());
 
-  testWidgets('arayüzde mesafe/açı aralığı yazmaz (bütün sekmeler ve alt testler)', (tester) async {
+  testWidgets('arayüzde uyarı, mesafe ve açı aralığı yazmaz (bütün sekmeler ve alt testler)', (tester) async {
     await pumpApp(tester);
     tester.view.physicalSize = const Size(1170, 12000); // hepsi tek seferde kurulsun
     await tester.pump();
@@ -336,7 +342,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
       check(tab);
     }
-    for (final g in TestGroup.values.where((g) => g.implemented)) {
+    for (final g in TestGroup.values) {
       await tester.tap(find.text('${g.code} · ${g.title}'));
       await tester.pump();
       for (final t in g.subtests) {

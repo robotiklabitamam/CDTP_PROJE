@@ -123,6 +123,27 @@ abstract final class Thresholds {
 
   static const commandTestTimeout = Duration(seconds: 60);
 
+  // ------------------------------------------------------------ Ö3 ve Ö5
+
+  /// Işık bu kadar süre aynı renkte görülünce o durum doğrulanır.
+  static const lightConfirm = Duration(milliseconds: 500);
+
+  /// Işığın seçilemediği bu kadar kısa aralık doğrulamayı bozmaz.
+  static const lightMaxGap = Duration(milliseconds: 300);
+
+  /// Şarj başladıktan sonra testin bitmesi için kırmızının sürmesi gereken süre.
+  static const chargeHold = Duration(seconds: 2);
+
+  static const chargeTestTimeout = Duration(seconds: 120);
+
+  /// Ö5: hedefte bekleme.
+  static const missionWait = Duration(seconds: 5);
+
+  /// Eldiven komutundan sonra robotun hareketini bitirmiş sayıldığı süre.
+  static const missionMoveTime = Duration(seconds: 5);
+
+  static const missionTimeout = Duration(seconds: 180);
+
   /// Rapora yazılan tüm eşikler.
   static Map<String, Object> toJson() => {
         'duration_tolerance_s': _s(durationTolerance),

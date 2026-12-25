@@ -363,16 +363,7 @@ class _PowerCardState extends State<_PowerCard> {
           const SizedBox(height: 4),
           Row(
             children: [
-              Expanded(
-                child: Text(
-                  !can
-                      ? 'Önce robota bağlanın.'
-                      : off
-                      ? 'Kapatınca motorlar durur, robot devrilir: tutun.'
-                      : 'Robotu dik tutun (eğim 20°\'den az), sonra Aç\'a basın.',
-                  style: const TextStyle(fontSize: 12, color: YtuColors.textMuted),
-                ),
-              ),
+              const Spacer(),
               TextButton.icon(
                 key: const Key('power-restart'),
                 onPressed: can && !link.testMode ? () => _confirmRestart(context) : null,
@@ -392,8 +383,7 @@ class _PowerCardState extends State<_PowerCard> {
       builder: (context) => AlertDialog(
         title: const Text('ESP32 yeniden başlatılsın mı?'),
         content: const Text(
-          'Robotu tutun: motorlar durur ve dengedeki robot devrilir. Bağlantı birkaç saniye kopar, '
-          'sonra kendiliğinden geri gelir. Robot kapalı başlar; dik tutup Robotu Aç\'a basın.',
+          'Motorlar durur, bağlantı birkaç saniye kopar.',
         ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Vazgeç')),
@@ -427,17 +417,14 @@ String? commandProblem(RobotLink link, CommandLogEntry entry, CommandStatus? sta
     CommandStatus.applied => null,
     CommandStatus.rejected when c == RobotCommand.powerOn =>
       link.tiltDeg.abs() >= 20
-          ? 'Robot açılmadı: yatık ya da çok eğik (şu an ${formatSigned(link.tiltDeg)}°). '
-                'Robotu dik tutun (eğim 20°\'den az) ve yeniden deneyin.'
-          : 'Robot açılmadı: eğim 20°\'yi aşıyor ya da eğim sensörü (IMU) okunamıyor. '
-                'Robotu dik tutup yeniden deneyin; sürerse sensör bağlantısını kontrol edin.',
+          ? 'Robot açılmadı: çok eğik (${formatSigned(link.tiltDeg)}°).'
+          : 'Robot açılmadı: çok eğik ya da eğim sensörü okunamıyor.',
     CommandStatus.rejected when c.isMotion && link.isConnected && !link.motorsEnabled =>
-      '${c.label} reddedildi: robot kapalı. Önce Robotu Aç\'a basın.',
+      '${c.label} reddedildi: robot kapalı.',
     CommandStatus.rejected when c.isMotion =>
-      '${c.label} reddedildi: robot hâlâ önceki hareketini yapıyor ya da eldiven bağlı '
-          '(eldiven bağlıyken telefondan hareket komutu alınmaz).',
+      '${c.label} reddedildi: robot hareket ediyor ya da eldiven bağlı.',
     CommandStatus.rejected => '${c.label} robot tarafından reddedildi.',
-    CommandStatus.invalid => 'Robotun yazılımı ${c.label} komutunu tanımıyor. Robot yazılımını güncelleyin.',
+    CommandStatus.invalid => 'Robotun yazılımı ${c.label} komutunu tanımıyor.',
     // Yeniden başlatmada cevap gelmeden bağlantı kopabilir.
     _ => c == RobotCommand.restart ? null : 'Robot ${c.label} komutuna cevap vermedi.',
   };
@@ -456,10 +443,18 @@ class _DirectionPad extends StatelessWidget {
     final active = link.activeMotion;
     final poweredOff = can && link.isConnected && !link.motorsEnabled;
     final moveOk = can && !link.testMode && active == null && !poweredOff;
+    final info = !can
+        ? 'Robota bağlı değil'
+        : link.testMode
+        ? 'Test sürüyor'
+        : poweredOff
+        ? 'Robot kapalı'
+        : active != null
+        ? '${active.label} hareketini yapıyor'
+        : null;
     Widget btn(RobotCommand c, IconData icon, String label, {bool stop = false}) => _PadButton(
       icon: icon,
       label: label,
-      amount: c.phoneAmount,
       stop: stop,
       onPressed: (stop ? can : moveOk) ? () => _send(context, c) : null,
     );
@@ -504,28 +499,10 @@ class _DirectionPad extends StatelessWidget {
             ),
           ),
         ),
-        const SizedBox(height: 12),
-        Row(
-          children: [
-            const Icon(Icons.info_outline_rounded, size: 16, color: YtuColors.gold),
-            const SizedBox(width: 6),
-            Expanded(
-              child: Text(
-                !can
-                    ? 'Komut göndermek için önce robota bağlanın.'
-                    : link.testMode
-                    ? 'Test sürüyor: yalnızca DUR ve Robotu Kapat aktif.'
-                    : poweredOff
-                    ? 'Robot kapalı. Robotu dik tutup Robotu Aç\'a basın.'
-                    : active != null
-                    ? 'Robot ${active.label} hareketini yapıyor (${active.phoneAmount}). DUR ile kesebilirsiniz.'
-                    : 'İLERİ/GERİ yaklaşık 1 m gider, SOL/SAĞ yaklaşık 90° döner. '
-                          'Kabul testlerinde komutlar eldivenden gelir (eldivende 0,5 m).',
-                style: const TextStyle(fontSize: 12, color: YtuColors.textMuted),
-              ),
-            ),
-          ],
-        ),
+        if (info != null) ...[
+          const SizedBox(height: 12),
+          Text(info, textAlign: TextAlign.center, style: const TextStyle(fontSize: 12, color: YtuColors.textMuted)),
+        ],
       ],
     );
   }
@@ -543,13 +520,11 @@ class _DirectionPad extends StatelessWidget {
 }
 
 class _PadButton extends StatefulWidget {
-  const _PadButton({required this.icon, required this.label, required this.onPressed, this.amount, this.stop = false});
+  const _PadButton({required this.icon, required this.label, required this.onPressed, this.stop = false});
 
   final IconData icon;
   final String label;
 
-  /// Hareketin miktarı ("1 m", "90°").
-  final String? amount;
   final bool stop;
   final VoidCallback? onPressed;
 
@@ -607,11 +582,6 @@ class _PadButtonState extends State<_PadButton> {
                     widget.label,
                     style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w800, letterSpacing: 0.5),
                   ),
-                  if (widget.amount != null)
-                    Text(
-                      widget.amount!,
-                      style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: YtuColors.gold),
-                    ),
                 ],
               ),
             ),

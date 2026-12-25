@@ -22,7 +22,7 @@ class ChargeCard extends StatelessWidget {
         final light = switch (charge.light) {
           ChargeLight.red => 'Işık: kırmızı',
           ChargeLight.blue => 'Işık: mavi',
-          ChargeLight.none => 'Işık görünmüyor. Nişangâhı istasyondaki kartın ışığına tut.',
+          ChargeLight.none => 'Işık görünmüyor',
         };
         return SectionCard(
           title: 'Şarj istasyonu',

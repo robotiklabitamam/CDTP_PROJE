@@ -272,8 +272,11 @@ Görevler şartname 5.2'deki tablodan alınmıştır. Değerlendiriciler **saf D
 |---|---|---|---|
 | **Statik Denge** | A | 30 s boyunca: robot marker'ı sürekli görünür, yer değiştirme < 10 cm, \|eğim\| < 15°, kutu robot üzerinde. Ölçülen süre ≥ 30 s (±2 s). | 30 s dolunca, ya da düşme tespit edilince (\|eğim\| > 45° veya marker kaybı > 1 s) **KALDI** |
 | **Robot Yönlendirmesi** | B | Hareket yönü kullanıcının seçtiği beklenen yönle aynı (ileri/geri). Robot kendisi durur, ≥ 3 s durma. Mesafe **ölçülmez** (aşağıya bakın). Kutu robot üzerinde. Her komutta fiziksel tepki < 2 s. | Hareket bittikten sonra 3 s statik kalınca |
-| **Şarj Etme** | C | Robot durduktan sonra (kamera ile hareket bitişi) `charging` biti **≤ 5 s** içinde 1 olur. Bunu destekleyen sinyaller: eğim stabil (yerleşme), son konum kalibrasyonda işaretlenen istasyon bölgesinde. | `charging = 1` olduğunda, ya da durduktan 5 s sonra hâlâ 0 ise **KALDI** |
-| **Bütünleşik Görev** | E | Başlangıçta ≥ 5 s denge → komutlarla hareket → hedefte ≥ 5 s bekleme → istasyona yönelme → `charging = 1`. Görev boyunca kutu robot üzerinde. | `charging = 1` olunca, ya da zaman aşımında (varsayılan 180 s, ayarlanabilir) |
+| **Ö3.3 Şarj kendiliğinden başlar** | C | Kamera istasyonun ışığını önce mavi, sonra kırmızı görür (her renk 0,5 s doğrulanır), kırmızı ≥ 2 s sürer. | Kırmızı 2 s sürünce, ya da 120 s dolunca |
+| **Ö3.4 Çekilince söner, gelince yanar** | C | Işık kırmızı → mavi → kırmızı olur, son kırmızı ≥ 2 s sürer. | Aynı |
+| **Ö5.1–Ö5.4 Tam görev** | E | Hareket komutları yalnız eldivenden, hedefte ≥ 5 s bekleme (komuttan 5 s sonra robot durmuş sayılır), sonra şarj ışığı ≥ 2 s kırmızı, \|eğim\| < 45°, kutu izleniyorsa robot üzerinde. | Şarj doğrulanınca, düşmede, ya da 180 s dolunca |
+
+**Ö3.1 ve Ö3.2 (IR ile otonom yönelme ve yerleşme)** uygulamada yoktur. Ö3.3 ve Ö5 raporlarında "Otonom yerleşme" ile yerleşme-şarj süresi `pass: null` ("ölçülmedi") yazılır: kamera ışıktan robotu istasyona kimin getirdiğini ya da temas anını bilemez. Bunlar gözle değerlendirilir.
 
 **Mesafe ve dönüş açısı:** Ekip kararıyla uygulama bunları ölçmez, ekranda göstermez ve karara katmaz. Raporda kriter `pass: null` ("ölçülmedi") olarak durur. **[ŞARTNAME] ile fark:** 5.2, uygulamanın "kat edilen mesafe (0,8-1,2 m aralığı)" metriğini de otomatik değerlendirmesini ister. Kamera yalnızca hareketi, yönü, tepki süresini ve durmayı izler; "hareket etti" için alt sınır 10 cm / 20°'dir (denge titremesinden ayırmak için).
 
