@@ -83,6 +83,9 @@ class VisionPipeline extends ChangeNotifier {
   // Kalibrasyon için robot marker'ının son kenar uzunlukları.
   final ListQueue<(Duration, double)> _robotSides = ListQueue();
 
+  /// Her kamera karesini ArUco'dan bağımsız görür (istasyon ışığı).
+  void Function(CameraImage image)? onImage;
+
   Duration _lastSubmit = Duration.zero;
   final ListQueue<Duration> _doneTimes = ListQueue();
 
@@ -172,6 +175,7 @@ class VisionPipeline extends ChangeNotifier {
 
   /// `CameraController.startImageStream` geri çağrısı.
   void onCameraImage(CameraImage image) {
+    if (!_disposed && _decisionTimer != null) onImage?.call(image);
     final w = _worker;
     if (w == null || w.busy || _disposed || _decisionTimer == null) return;
     final t = now;

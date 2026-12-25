@@ -8,10 +8,12 @@ import '../../test_engine/test_runner.dart';
 import '../../test_engine/test_trace.dart';
 import '../../test_engine/thresholds.dart';
 import '../../vision/camera_session.dart';
+import '../../vision/charge_monitor.dart';
 import '../../vision/motion_analyzer.dart';
 import '../theme.dart';
 import '../widgets/aruco_settings_card.dart';
 import '../widgets/camera_view.dart';
+import '../widgets/charge_card.dart';
 import '../widgets/result_view.dart';
 import '../widgets/section_card.dart';
 import '../widgets/status_bar.dart' show formatSigned;
@@ -22,11 +24,12 @@ import '../widgets/status_bar.dart' show formatSigned;
 /// Bir oturum, bir ölçütün dört alt testidir; her alt test bir kez koşulur ve
 /// geçti = 5 / kaldı = 0 olarak kaydedilir. Sonucu değiştiren kontrol yoktur.
 class TestPage extends StatefulWidget {
-  const TestPage({super.key, required this.runner, required this.camera, required this.link});
+  const TestPage({super.key, required this.runner, required this.camera, required this.link, required this.charge});
 
   final TestRunner runner;
   final CameraSession camera;
   final RobotLink link;
+  final ChargeMonitor charge;
 
   @override
   State<TestPage> createState() => _TestPageState();
@@ -155,6 +158,10 @@ class _TestPageState extends State<TestPage> {
               ),
               bottom: _overlay(),
             ),
+            if (!busy) ...[
+              const SizedBox(height: 14),
+              ChargeCard(charge: widget.charge),
+            ],
             const SizedBox(height: 14),
             _TimerCard(runner: _runner, task: current),
             if (busy && current == SubTest.o1TiltRecovery) ...[

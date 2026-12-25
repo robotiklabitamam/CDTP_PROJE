@@ -31,6 +31,16 @@ void main() {
     }
   });
 
+  testWidgets('üst çubukta yüzde "demo" etiketiyle, Test sekmesinde şarj kartı', (tester) async {
+    await pumpApp(tester);
+    expect(find.text('100%'), findsOneWidget);
+    expect(find.text('demo'), findsOneWidget);
+    await tester.tap(find.widgetWithText(NavigationDestination, 'Test'));
+    await tester.pump();
+    await tester.scrollUntilVisible(find.text('Şarj olmuyor'), 200, scrollable: find.byType(Scrollable).first);
+    expect(find.textContaining('Işık görünmüyor'), findsOneWidget);
+  });
+
   testWidgets('Kayıtlar sayfasında kayıt yoksa "Test yapılmadı" yazıyor', (tester) async {
     await pumpApp(tester);
     await tester.tap(find.widgetWithText(NavigationDestination, 'Kayıtlar'));

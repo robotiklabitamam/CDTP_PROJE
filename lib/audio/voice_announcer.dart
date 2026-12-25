@@ -87,6 +87,11 @@ class VoiceAnnouncer extends ChangeNotifier {
     _sub = link.cmdEvents.listen((e) => _onEvent(e.at, e.event));
   }
 
+  /// Harekete bağlı olmayan bir cümle söyler (anahtar kapalıysa susar).
+  void announce(String text) {
+    if (_enabled) _run(() => _output.speak(text));
+  }
+
   void _onEvent(Duration at, CmdEventPacket ev) {
     final id = (ev.cmdSeq, ev.robotMs, ev.cmdCode, ev.source);
     if (id == _last) return;

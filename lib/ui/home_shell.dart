@@ -13,6 +13,7 @@ import '../records/record_store.dart';
 import '../test_engine/test_runner.dart';
 import '../test_engine/test_trace.dart';
 import '../vision/camera_session.dart';
+import '../vision/charge_monitor.dart';
 import '../vision/vision_pipeline.dart';
 import 'pages/control_page.dart';
 import 'pages/debug_page.dart';
@@ -51,6 +52,11 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   /// Robotun yaptığı hareketi sesli söyler (hangi sekme açık olursa olsun).
   final VoiceAnnouncer _voice = VoiceAnnouncer();
 
+  /// İstasyon ışığından şarj algılama ve demo pil yüzdesi.
+  late final ChargeMonitor _charge = ChargeMonitor(
+    onChargingChanged: (on) => _voice.announce(on ? 'Şarj oluyor' : 'Şarj bitti'),
+  );
+
   /// Görüntü hattı ve kamera Debug ve Test sekmelerinde ortak.
   final VisionPipeline _vision = VisionPipeline();
   late final CameraSession _camera = CameraSession(_vision);
@@ -66,6 +72,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _vision.loadCalibration();
+    _vision.onImage = _charge.onCameraImage;
     _voice
       ..attach(_link)
       ..load();
@@ -141,6 +148,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     _runner.dispose();
     _camera.dispose();
     _vision.dispose();
+    _charge.dispose();
     _voice.dispose();
     _link.dispose();
     super.dispose();
@@ -178,7 +186,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
             ),
           ],
         ),
-        bottom: StatusBar(telemetry: _link),
+        bottom: StatusBar(telemetry: _link, charge: _charge),
       ),
       body: IndexedStack(
         index: _index,
@@ -189,7 +197,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
             simulationAvailable: _bleAvailable,
             onSimulationChanged: _setSimulation,
           ),
-          TestPage(runner: _runner, camera: _camera, link: _link),
+          TestPage(runner: _runner, camera: _camera, link: _link, charge: _charge),
           RecordsPage(runner: _runner),
           DebugPage(camera: _camera, telemetry: _link),
         ],
